@@ -366,7 +366,11 @@ async def choose_difficulty(callback: CallbackQuery, state: FSMContext):
         hidden_product = random.choice(identify_pool)
         await state.update_data(hidden_product=hidden_product)
 
-    profile = generate_client(cohort, data["scenario"])
+    profile = generate_client(
+        cohort, data["scenario"],
+        bank=data.get("bank", "alpha"),
+        segment=data.get("segment", "mass"),
+    )
     await state.update_data(client_profile=profile, messages=[], msg_count=0)
 
     await upsert_user(callback.from_user.id, callback.from_user.username, callback.from_user.first_name)

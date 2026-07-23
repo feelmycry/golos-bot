@@ -129,8 +129,60 @@ _BALANCE_RANGES = {
     "pensioner": (80_000, 2_500_000),
 }
 
+_SEGMENT_BALANCE_CAP = {
+    "mass": 1_500_000,
+    "premium": 4_500_000,
+}
 
-def generate_client(cohort: str, scenario: str) -> dict:
+_BANK_PRODUCTS = {
+    "alpha": {
+        "mass": {
+            "debit": "дебетовая карта Альфа-Банка",
+            "credit": "кредитная карта Альфа-Банка",
+        },
+        "premium": {
+            "debit": "премиальная карта Альфа-Банка",
+            "credit": "кредитная карта Альфа-Банка",
+            "extra": ["брокерский счёт Альфа-Инвестиции"],
+        },
+    },
+    "vtb": {
+        "mass": {
+            "debit": "дебетовая карта ВТБ",
+            "credit": "кредитная карта ВТБ",
+        },
+        "premium": {
+            "debit": "карта Привилегия ВТБ",
+            "credit": "кредитная карта ВТБ",
+            "extra": ["вклад ВТБ"],
+        },
+    },
+    "gpb": {
+        "mass": {
+            "debit": "дебетовая карта Газпромбанка",
+            "credit": "кредитная карта Газпромбанка",
+        },
+        "premium": {
+            "debit": "карта Газпромбанк Премиум",
+            "credit": "кредитная карта Газпромбанка",
+            "extra": ["вклад Газпромбанка"],
+        },
+    },
+    "sber": {
+        "mass": {
+            "debit": "дебетовая карта Сбера",
+            "credit": "кредитная карта Сбера",
+        },
+        "premium": {
+            "debit": "карта СберПремиум",
+            "credit": "кредитная карта Сбера",
+            "extra": ["вклад Сбера"],
+        },
+    },
+}
+
+
+def generate_client(cohort: str, scenario: str, bank: str = "alpha", segment: str = "mass") -> dict:
     gender = random.choice(["male", "female"])
     first_name = random.choice(_NAMES[cohort][gender])
 
@@ -142,18 +194,28 @@ def generate_client(cohort: str, scenario: str) -> dict:
 
     age = random.randint(*_AGE_RANGES[cohort])
 
-    raw_balance = random.randint(*_BALANCE_RANGES[cohort])
+    base_min, base_max = _BALANCE_RANGES[cohort]
+    cap = _SEGMENT_BALANCE_CAP.get(segment, 4_500_000)
+    effective_max = min(base_max, cap)
+    effective_min = min(base_min, effective_max)
+    raw_balance = random.randint(effective_min, effective_max)
     balance = (raw_balance // 1000) * 1000
+
+    bank_key = bank if bank in _BANK_PRODUCTS else "alpha"
+    seg_key = segment if segment in ("mass", "premium") else "mass"
+    bank_prods = _BANK_PRODUCTS[bank_key][seg_key]
 
     has_debit = random.random() > 0.15
     has_credit = random.random() > 0.55
 
     products_parts = []
     if has_debit:
-        products_parts.append("дебетовая карта Альфа-Банка")
+        products_parts.append(bank_prods["debit"])
     if has_credit:
-        products_parts.append("кредитная карта Альфа-Банка")
-    products_str = ", ".join(products_parts) if products_parts else "нет банковских карт"
+        products_parts.append(bank_prods["credit"])
+    if seg_key == "premium" and "extra" in bank_prods and random.random() > 0.4:
+        products_parts.append(random.choice(bank_prods["extra"]))
+    products_str = ", ".join(products_parts) if products_parts else "нет банковских продуктов"
 
     appearance = random.choice(_APPEARANCE[cohort][gender])
     mood = random.choice(_MOODS)
