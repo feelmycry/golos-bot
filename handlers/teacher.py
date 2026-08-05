@@ -1,5 +1,6 @@
 import io
 import re
+from urllib.parse import urlparse
 
 import aiohttp
 from bs4 import BeautifulSoup
@@ -47,21 +48,30 @@ def _teacher_kb():
     return b.as_markup()
 
 
+def _blocked_url_kb():
+    b = InlineKeyboardBuilder()
+    b.button(text="📋 Вставить текст статьи", callback_data="teacher:url_paste")
+    b.button(text="💡 Объяснить тему по заголовку", callback_data="teacher:url_explain")
+    b.button(text="❓ Задать вопрос по теме", callback_data="teacher:url_question")
+    b.button(text="🏠 Главное меню", callback_data="back_to_menu")
+    b.adjust(1)
+    return b.as_markup()
+
+
 def _split_html_safe(text: str, limit: int = 4000) -> list[str]:
-    """Split text at paragraph/line boundaries without cutting HTML tags."""
+    """Split text at paragraph/line boundaries, never inside an HTML tag."""
     chunks = []
     while text:
         if len(text) <= limit:
             chunks.append(text)
             break
-        # Prefer double newline (paragraph break)
         split = text.rfind('\n\n', 0, limit)
         if split < 300:
             split = text.rfind('\n', 0, limit)
         if split < 100:
             split = limit
         chunk = text[:split]
-        # Don't cut in the middle of an open HTML tag
+        # Back up if we're inside an unclosed tag
         last_open = chunk.rfind('<')
         last_close = chunk.rfind('>')
         if last_open > last_close:
@@ -73,38 +83,37 @@ def _split_html_safe(text: str, limit: int = 4000) -> list[str]:
 
 
 async def _send_long(message: Message, text: str, **kwargs):
-    """Send text split into Telegram-safe chunks, keyboard on last chunk only."""
+    """Send text split into Telegram-safe chunks; keyboard only on last chunk."""
     chunks = _split_html_safe(text)
     reply_markup = kwargs.pop('reply_markup', None)
-    parse_mode = kwargs.get('parse_mode')
 
     for i, chunk in enumerate(chunks):
         is_last = (i == len(chunks) - 1)
         try:
-            await message.answer(
-                chunk,
-                reply_markup=reply_markup if is_last else None,
-                **kwargs,
-            )
+            await message.answer(chunk, reply_markup=reply_markup if is_last else None, **kwargs)
         except Exception:
-            # Fallback: send without HTML if parse fails
-            await message.answer(
-                chunk,
-                reply_markup=reply_markup if is_last else None,
-            )
+            await message.answer(chunk, reply_markup=reply_markup if is_last else None)
 
 
 def _html_to_text(html: str) -> str:
-    """Extract clean text from HTML page."""
     soup = BeautifulSoup(html, 'html.parser')
-    for tag in soup(['script', 'style', 'nav', 'footer', 'header', 'aside', 'ads', 'noscript']):
+    for tag in soup(['script', 'style', 'nav', 'footer', 'header', 'aside', 'noscript']):
         tag.decompose()
     text = soup.get_text(separator='\n', strip=True)
     return re.sub(r'\n{3,}', '\n\n', text)[:15000]
 
 
+def _topic_from_url(url: str) -> str:
+    """Extract human-readable topic from URL slug."""
+    try:
+        path = urlparse(url).path.rstrip('/')
+        slug = path.split('/')[-1]
+        return slug.replace('-', ' ').replace('_', ' ').strip() or url
+    except Exception:
+        return url
+
+
 async def _fetch_url_aiohttp(url: str) -> str | None:
-    """Fast fetch via aiohttp — works for most open sites."""
     try:
         timeout = aiohttp.ClientTimeout(total=15)
         async with aiohttp.ClientSession(headers=_BROWSER_HEADERS) as session:
@@ -119,7 +128,6 @@ async def _fetch_url_aiohttp(url: str) -> str | None:
 
 
 async def _fetch_url_playwright(url: str) -> str | None:
-    """Playwright+stealth fallback for sites that block simple requests."""
     if not _PLAYWRIGHT_AVAILABLE:
         return None
     try:
@@ -145,13 +153,11 @@ async def _fetch_url_playwright(url: str) -> str | None:
         return None
 
 
-async def _fetch_url_text(url: str) -> tuple[str | None, bool]:
-    """Returns (text, used_playwright). Tries aiohttp first, playwright as fallback."""
+async def _fetch_url(url: str) -> str | None:
     text = await _fetch_url_aiohttp(url)
     if text:
-        return text, False
-    text = await _fetch_url_playwright(url)
-    return text, True
+        return text
+    return await _fetch_url_playwright(url)
 
 
 def _extract_docx(file_bytes: bytes) -> str:
@@ -196,6 +202,8 @@ def _extract_pptx(file_bytes: bytes) -> str:
     return '\n\n'.join(parts)
 
 
+# ── Entry / clear ─────────────────────────────────────────────────────────────
+
 @router.callback_query(F.data == "teacher:start")
 async def teacher_start(callback: CallbackQuery, state: FSMContext):
     prev = await state.get_data()
@@ -224,7 +232,8 @@ async def teacher_clear(callback: CallbackQuery, state: FSMContext):
     prev = await state.get_data()
     bank, segment = prev.get("bank"), prev.get("segment")
     await state.set_state(Teacher.in_chat)
-    await state.update_data(bank=bank, segment=segment, t_history=[])
+    await state.update_data(bank=bank, segment=segment, t_history=[],
+                            t_pending_url=None, t_paste_mode=False)
     await callback.message.edit_text(
         "🗑 <b>История диалога очищена</b>\n\nЗадайте новый вопрос:",
         parse_mode="HTML",
@@ -232,6 +241,68 @@ async def teacher_clear(callback: CallbackQuery, state: FSMContext):
     )
     await callback.answer("История очищена")
 
+
+# ── Blocked URL options ───────────────────────────────────────────────────────
+
+@router.callback_query(Teacher.in_chat, F.data == "teacher:url_paste")
+async def url_opt_paste(callback: CallbackQuery, state: FSMContext):
+    await state.update_data(t_paste_mode=True)
+    await callback.message.edit_text(
+        "📋 <b>Вставьте текст статьи</b>\n\n"
+        "Скопируйте и пришлите текст материала — дам подробный разбор с контекстом и выводами.",
+        parse_mode="HTML",
+        reply_markup=_teacher_kb(),
+    )
+    await callback.answer()
+
+
+@router.callback_query(Teacher.in_chat, F.data == "teacher:url_explain")
+async def url_opt_explain(callback: CallbackQuery, state: FSMContext):
+    await callback.answer()
+    data = await state.get_data()
+    url = data.get('t_pending_url', '')
+    topic = _topic_from_url(url)
+    history: list = list(data.get("t_history", []))
+
+    await callback.message.edit_text("💭 Разбираю тему по заголовку...")
+
+    question = (
+        f"Объясни тему: «{topic}».\n"
+        f"Это заголовок финансовой статьи. Дай подробный разбор:\n"
+        f"— что происходит и почему это важно\n"
+        f"— макроэкономический контекст\n"
+        f"— последствия для финансовых рынков\n"
+        f"— практическое значение для банковских сотрудников и их клиентов"
+    )
+    try:
+        answer = await teacher_chat(history + [{"role": "user", "content": question}])
+    except Exception as e:
+        await callback.message.edit_text(f"❌ Ошибка: {e}")
+        return
+
+    history.append({"role": "user", "content": f"Объясни тему: {topic}"})
+    history.append({"role": "assistant", "content": answer})
+    await state.update_data(t_history=history[-30:], t_pending_url=None)
+
+    await callback.message.delete()
+    await _send_long(callback.message, answer, parse_mode="HTML", reply_markup=_teacher_kb())
+
+
+@router.callback_query(Teacher.in_chat, F.data == "teacher:url_question")
+async def url_opt_question(callback: CallbackQuery, state: FSMContext):
+    data = await state.get_data()
+    topic = _topic_from_url(data.get('t_pending_url', ''))
+    await callback.message.edit_text(
+        f"❓ <b>Задайте вопрос по теме</b>\n\n"
+        f"Тема: <i>{topic}</i>\n\n"
+        f"Напишите конкретный вопрос — отвечу подробно.",
+        parse_mode="HTML",
+        reply_markup=_teacher_kb(),
+    )
+    await callback.answer()
+
+
+# ── Voice ─────────────────────────────────────────────────────────────────────
 
 @router.message(Teacher.in_chat, F.voice | F.audio)
 async def teacher_voice(message: Message, state: FSMContext, bot: Bot):
@@ -253,6 +324,8 @@ async def teacher_voice(message: Message, state: FSMContext, bot: Bot):
     await message.answer(f"🎙 <i>Распознано:</i> {text}", parse_mode="HTML")
     await _process_text_question(message, state, text)
 
+
+# ── Document ──────────────────────────────────────────────────────────────────
 
 @router.message(Teacher.in_chat, F.document)
 async def teacher_document(message: Message, state: FSMContext, bot: Bot):
@@ -355,6 +428,8 @@ async def teacher_document(message: Message, state: FSMContext, bot: Bot):
     await _send_long(message, answer, parse_mode="HTML", reply_markup=_teacher_kb())
 
 
+# ── Text ──────────────────────────────────────────────────────────────────────
+
 @router.message(Teacher.in_chat, F.text)
 async def teacher_text(message: Message, state: FSMContext):
     await _process_text_question(message, state, message.text.strip())
@@ -364,32 +439,68 @@ async def _process_text_question(message: Message, state: FSMContext, text: str)
     data = await state.get_data()
     history: list = list(data.get("t_history", []))
 
+    # User chose "paste article text" after a blocked URL
+    if data.get('t_paste_mode'):
+        await state.update_data(t_paste_mode=False, t_pending_url=None)
+        pending_url = data.get('t_pending_url', '')
+        api_content = (
+            f"Пользователь вставил текст статьи"
+            + (f" по ссылке {pending_url}" if pending_url else "")
+            + f":\n\n{text}\n\nПроанализируй подробно: ключевые тезисы, "
+            f"макроэкономический контекст, практическое значение для банковских сотрудников."
+        )
+        thinking = await message.answer("💭 Анализирую статью...")
+        try:
+            answer = await teacher_chat(history + [{"role": "user", "content": api_content}])
+        except Exception as e:
+            await thinking.delete()
+            await message.answer(f"❌ Ошибка: {e}")
+            return
+        await thinking.delete()
+        history.append({"role": "user", "content": f"[Текст статьи]: {text[:80]}…"})
+        history.append({"role": "assistant", "content": answer})
+        await state.update_data(t_history=history[-30:])
+        await _send_long(message, answer, parse_mode="HTML", reply_markup=_teacher_kb())
+        return
+
+    # Detect URLs in message
     urls = _URL_RE.findall(text)
     api_content = text
 
     if urls:
         status = await message.answer("🔗 Читаю страницу по ссылке...")
-        url_parts = []
+        fetched_parts = []
+        failed_url = None
+
         for url in urls[:2]:
-            page_text, used_pw = await _fetch_url_text(url)
+            page_text = await _fetch_url(url)
             if page_text:
-                url_parts.append(f"Содержимое страницы {url}:\n{page_text}")
+                fetched_parts.append(f"Содержимое страницы {url}:\n{page_text}")
             else:
-                await message.answer(
-                    f"⚠️ Не удалось прочитать страницу — сайт блокирует автоматические запросы.\n"
-                    f"<code>{url}</code>",
-                    parse_mode="HTML",
-                )
+                failed_url = url
+
         await status.delete()
-        if url_parts:
+
+        if fetched_parts:
+            # At least one URL loaded successfully
             api_content = (
                 "Пользователь прислал ссылку и задал вопрос.\n\n"
-                + "\n\n".join(url_parts)
+                + "\n\n".join(fetched_parts)
                 + f"\n\nЗапрос пользователя: {text}"
             )
+        else:
+            # All URLs blocked — show options, don't call Claude
+            await state.update_data(t_pending_url=failed_url or urls[0])
+            topic = _topic_from_url(failed_url or urls[0])
+            await message.answer(
+                f"⚠️ <b>Сайт блокирует автоматические запросы</b>\n\n"
+                f"Не удалось прочитать страницу. Как продолжим?",
+                parse_mode="HTML",
+                reply_markup=_blocked_url_kb(),
+            )
+            return
 
     thinking = await message.answer("💭 Думаю...")
-
     try:
         answer = await teacher_chat(history + [{"role": "user", "content": api_content}])
     except Exception as e:
