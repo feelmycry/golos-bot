@@ -48,6 +48,15 @@ def _teacher_kb():
     return b.as_markup()
 
 
+def _after_doc_kb():
+    b = InlineKeyboardBuilder()
+    b.button(text="❓ Задать вопрос по файлу", callback_data="teacher:ask_doc")
+    b.button(text="🗑 Очистить историю", callback_data="teacher:clear")
+    b.button(text="🏠 Главное меню", callback_data="back_to_menu")
+    b.adjust(1)
+    return b.as_markup()
+
+
 def _blocked_url_kb():
     b = InlineKeyboardBuilder()
     b.button(text="📋 Вставить текст статьи", callback_data="teacher:url_paste")
@@ -92,7 +101,8 @@ async def _send_long(message: Message, text: str, **kwargs):
         try:
             await message.answer(chunk, reply_markup=reply_markup if is_last else None, **kwargs)
         except Exception:
-            await message.answer(chunk, reply_markup=reply_markup if is_last else None)
+            plain = re.sub(r'<[^>]+>', '', chunk)
+            await message.answer(plain, reply_markup=reply_markup if is_last else None)
 
 
 def _html_to_text(html: str) -> str:
@@ -240,6 +250,19 @@ async def teacher_clear(callback: CallbackQuery, state: FSMContext):
         reply_markup=_teacher_kb(),
     )
     await callback.answer("История очищена")
+
+
+# ── Ask question about uploaded doc ──────────────────────────────────────────
+
+@router.callback_query(Teacher.in_chat, F.data == "teacher:ask_doc")
+async def teacher_ask_doc(callback: CallbackQuery, state: FSMContext):
+    await callback.message.edit_reply_markup(reply_markup=_teacher_kb())
+    await callback.message.answer(
+        "❓ <b>Задайте вопрос по файлу</b>\n\n"
+        "Напишите вопрос — отвечу на основе содержимого документа.",
+        parse_mode="HTML",
+    )
+    await callback.answer()
 
 
 # ── Blocked URL options ───────────────────────────────────────────────────────
@@ -425,7 +448,7 @@ async def teacher_document(message: Message, state: FSMContext, bot: Bot):
     history.append({"role": "user", "content": user_msg})
     history.append({"role": "assistant", "content": answer})
     await state.update_data(t_history=history[-30:])
-    await _send_long(message, answer, parse_mode="HTML", reply_markup=_teacher_kb())
+    await _send_long(message, answer, parse_mode="HTML", reply_markup=_after_doc_kb())
 
 
 # ── Text ──────────────────────────────────────────────────────────────────────
