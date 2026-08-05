@@ -12,7 +12,7 @@ from aiogram.utils.keyboard import InlineKeyboardBuilder
 from states.teacher import Teacher
 from services.claude import teacher_chat, teacher_chat_with_pdf
 from services.whisper import transcribe_voice
-from services.db import log_teacher_file
+from services.db import log_teacher_file, log_voice_message
 
 router = Router()
 
@@ -345,6 +345,7 @@ async def teacher_voice(message: Message, state: FSMContext, bot: Bot):
     if not text:
         await message.answer("❌ Не удалось распознать речь. Попробуйте текстом.")
         return
+    await log_voice_message(message.from_user.id, None, voice.file_id, text)
     await message.answer(f"🎙 <i>Распознано:</i> {text}", parse_mode="HTML")
     await _process_text_question(message, state, text)
 

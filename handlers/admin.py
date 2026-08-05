@@ -17,6 +17,7 @@ from services.db import (
     get_user_sessions, set_user_blocked, get_user_by_username,
     get_recent_activity, get_user_activity, get_all_user_ids,
     get_voice_messages, get_teacher_files,
+    get_activity_dates, get_activity_for_date,
 )
 from services.subscription import (
     grant_subscription, get_subscription_info, PLANS,
@@ -581,27 +582,56 @@ _ACTION_LABELS = {
 @router.callback_query(F.data == "admin:activity")
 async def admin_activity(callback: CallbackQuery):
     await callback.answer()
-    rows = await get_recent_activity(100)
-    if not rows:
+    dates = await get_activity_dates()
+    if not dates:
         b = InlineKeyboardBuilder()
         b.button(text="← Главное меню", callback_data="admin:main")
         await callback.message.edit_text("📍 Активности пока нет.", reply_markup=b.as_markup())
         return
 
-    lines = ["📍 <b>Последняя активность пользователей</b>\n"]
+    b = InlineKeyboardBuilder()
+    for d in dates:
+        day = d["day"]  # YYYY-MM-DD
+        cnt = d["cnt"]
+        day_fmt = f"{day[8:10]}.{day[5:7]}.{day[:4]}"
+        b.button(text=f"📅 {day_fmt}  —  {cnt} событий", callback_data=f"admin:act_day:{day}")
+    b.button(text="👤 По пользователю", callback_data="admin:activity_user")
+    b.button(text="← Главное меню", callback_data="admin:main")
+    b.adjust(1)
+    await callback.message.edit_text(
+        "📍 <b>Активность пользователей</b>\n\nВыберите дату:",
+        parse_mode="HTML",
+        reply_markup=b.as_markup(),
+    )
+
+
+@router.callback_query(F.data.startswith("admin:act_day:"))
+async def admin_activity_day(callback: CallbackQuery):
+    await callback.answer()
+    date_str = callback.data[len("admin:act_day:"):]
+    rows = await get_activity_for_date(date_str)
+    day_fmt = f"{date_str[8:10]}.{date_str[5:7]}.{date_str[:4]}"
+
+    b = InlineKeyboardBuilder()
+    b.button(text="← К датам", callback_data="admin:activity")
+    b.button(text="← Главное меню", callback_data="admin:main")
+    b.adjust(1)
+
+    if not rows:
+        await callback.message.edit_text(
+            f"📍 <b>{day_fmt}</b> — нет событий.", parse_mode="HTML", reply_markup=b.as_markup()
+        )
+        return
+
+    lines = [f"📍 <b>Активность за {day_fmt}</b> — {len(rows)} событий\n"]
     for r in rows:
-        t = (r["created_at"] or "")[:16].replace("T", " ")[5:]  # MM-DD HH:MM
+        t = (r["created_at"] or "")[11:16]  # HH:MM
         name = html.escape(r["first_name"] or str(r["user_id"]))
         un = f"@{html.escape(r['username'])}" if r["username"] else f"<code>{r['user_id']}</code>"
         label = _ACTION_LABELS.get(r["detail"] or "", r["detail"] or r["action"])
         lines.append(f"<code>{t}</code> {name} ({un})\n  → {html.escape(label)}")
 
-    b = InlineKeyboardBuilder()
-    b.button(text="👤 По пользователю", callback_data="admin:activity_user")
-    b.button(text="← Главное меню", callback_data="admin:main")
-    b.adjust(1)
     full_text = "\n".join(lines)
-    # Split into chunks of ≤3800 chars if needed
     chunks = []
     while len(full_text) > 3800:
         split_at = full_text.rfind("\n", 0, 3800)

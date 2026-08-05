@@ -1333,6 +1333,38 @@ async def get_recent_activity(limit: int = 50) -> list[dict]:
         return [dict(r) for r in rows]
 
 
+async def get_activity_dates() -> list[dict]:
+    """Return list of distinct dates with event counts, newest first."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        rows = await (await db.execute(
+            """SELECT date(created_at) AS day, COUNT(*) AS cnt
+               FROM user_activity
+               WHERE NOT (detail LIKE 'admin:%')
+               GROUP BY day
+               ORDER BY day DESC
+               LIMIT 90"""
+        )).fetchall()
+        return [dict(r) for r in rows]
+
+
+async def get_activity_for_date(date_str: str) -> list[dict]:
+    """Return all activity rows for a given date (YYYY-MM-DD)."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        rows = await (await db.execute(
+            """SELECT a.user_id, a.action, a.detail, a.created_at,
+                      u.username, u.first_name
+               FROM user_activity a
+               LEFT JOIN users u ON u.telegram_id = a.user_id
+               WHERE date(a.created_at) = ?
+                 AND NOT (a.detail LIKE 'admin:%')
+               ORDER BY a.created_at DESC""",
+            (date_str,)
+        )).fetchall()
+        return [dict(r) for r in rows]
+
+
 async def get_user_activity(user_id: int, limit: int = 30) -> list[dict]:
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
