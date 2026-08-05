@@ -57,6 +57,7 @@ def _main_kb(user_id: int = 0, miniapp_token: str = ""):
     b.button(text="📰 Анализ новостей", callback_data="news:menu")
     b.button(text="📈 Анализ акций", callback_data="stock:start")
     b.button(text="📚 Обучение", callback_data="learning:menu")
+    b.button(text="👨‍🏫 Учитель", callback_data="teacher:start")
     b.button(text="🎮 Игра", callback_data="game:open")
     b.button(text="💳 Оплатить бота", callback_data="pay:menu")
     b.button(text="🆘 Поддержка", callback_data="support:menu")
@@ -320,6 +321,12 @@ async def show_help_guide(callback: CallbackQuery):
         "• <b>Средний</b> — фундаментальный анализ, мультипликаторы, отчётность\n"
         "• <b>Профессиональный</b> — DCF, деривативы, M&amp;A, управление рисками\n"
         "Каждый урок заканчивается тестом и начисляет XP.\n\n"
+
+        "👨‍🏫 <b>Учитель</b>\n"
+        "Персональный AI-преподаватель по фондовому рынку, инвестициям и макроэкономике. "
+        "Задавайте любые вопросы — получите подробный ответ с примерами. "
+        "Бот запоминает весь диалог, учитывает и исправляет ваши ошибки. "
+        "Принимает файлы (PDF, Excel, Word, PPTX) и ссылки на статьи для анализа.\n\n"
 
         "🎮 <b>Игра</b>\n"
         "Обучающая RPG-игра: выполняйте задания, собирайте пассивный доход, "

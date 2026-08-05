@@ -1,4 +1,5 @@
 import re
+import base64
 
 from anthropic import AsyncAnthropic
 from config import ANTHROPIC_API_KEY
@@ -315,5 +316,63 @@ async def explain_news_simple(analysis_text: str, product_id: str) -> str:
         model="claude-sonnet-4-6",
         max_tokens=400,
         messages=[{"role": "user", "content": prompt}],
+    )
+    return response.content[0].text.strip()
+
+
+def _build_teacher_system() -> str:
+    return (
+        "Ты — опытный преподаватель финансовых рынков, инвестиций и макроэкономики. "
+        "Твоя аудитория — сотрудники банков, которые хотят углубить знания.\n\n"
+        "Правила работы:\n"
+        "• Давай максимально подробные, структурированные ответы с объяснениями и примерами\n"
+        "• Всегда объясняй термины простым языком, приводи реальные примеры из российского и мирового рынка\n"
+        "• Если пользователь допустил концептуальную ошибку или заблуждение — "
+        "мягко исправь его, объясни правильную концепцию и почему возникло заблуждение\n"
+        "• Запоминай контекст диалога: ссылайся на предыдущие вопросы и исправленные ошибки\n"
+        "• Структурируй ответы: используй заголовки, списки, выделяй ключевые мысли\n"
+        "• При анализе документов, таблиц или статей — давай конкретный детальный анализ "
+        "с выводами и практическим применением\n"
+        "• Всегда указывай практическую ценность знания для работы банковского сотрудника\n"
+        "• Отвечай только на русском языке\n\n"
+        "Форматирование: используй HTML-теги <b> для заголовков и важных терминов, "
+        "<i> для примеров и цитат. Никакого Markdown."
+    )
+
+
+async def teacher_chat(messages: list) -> str:
+    """Multi-turn educational conversation on markets/investments/macroeconomics."""
+    response = await _get_client().messages.create(
+        model="claude-sonnet-4-6",
+        max_tokens=2000,
+        system=_build_teacher_system(),
+        messages=messages[-30:],
+    )
+    return response.content[0].text.strip()
+
+
+async def teacher_chat_with_pdf(history: list, pdf_bytes: bytes, filename: str, question: str) -> str:
+    """Teacher response when user sends a PDF. Uses Claude document API for the current turn."""
+    pdf_b64 = base64.standard_b64encode(pdf_bytes).decode()
+    messages = list(history) + [{
+        "role": "user",
+        "content": [
+            {
+                "type": "document",
+                "source": {
+                    "type": "base64",
+                    "media_type": "application/pdf",
+                    "data": pdf_b64,
+                },
+                "title": filename,
+            },
+            {"type": "text", "text": question},
+        ],
+    }]
+    response = await _get_client().messages.create(
+        model="claude-sonnet-4-6",
+        max_tokens=2000,
+        system=_build_teacher_system(),
+        messages=messages[-30:],
     )
     return response.content[0].text.strip()
