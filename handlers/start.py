@@ -1,5 +1,5 @@
 from aiogram import Router, F
-from aiogram.types import Message, CallbackQuery, WebAppInfo
+from aiogram.types import Message, CallbackQuery, WebAppInfo, ReplyKeyboardMarkup, KeyboardButton
 from aiogram.filters import CommandStart, Command, CommandObject
 from aiogram.fsm.context import FSMContext
 from aiogram.utils.keyboard import InlineKeyboardBuilder
@@ -7,7 +7,7 @@ from aiogram.utils.keyboard import InlineKeyboardBuilder
 from config import MINIAPP_URL, ADMIN_IDS
 from services.db import upsert_user, get_user_stats, get_user_session_detail, game_link_mentor
 from services.miniapp_auth import create_token
-from services.subscription import create_referral
+from services.subscription import create_referral, is_subscribed
 
 router = Router()
 
@@ -36,6 +36,31 @@ def _bank_kb():
     b.button(text="🟡 ГПБ", callback_data="bank:gpb")
     b.adjust(1)
     return b.as_markup()
+
+
+_REPLY_TEXTS = {
+    "🎯 Тренировка",
+    "📰 Анализ новостей",
+    "📈 Анализ акций",
+    "📚 Обучение",
+    "👨‍🏫 Учитель",
+    "🎮 Игра",
+    "💳 Оплатить",
+    "🆘 Поддержка",
+}
+
+
+def _reply_kb() -> ReplyKeyboardMarkup:
+    return ReplyKeyboardMarkup(
+        keyboard=[
+            [KeyboardButton(text="🎯 Тренировка"),   KeyboardButton(text="📰 Анализ новостей")],
+            [KeyboardButton(text="📈 Анализ акций"), KeyboardButton(text="📚 Обучение")],
+            [KeyboardButton(text="👨‍🏫 Учитель"),      KeyboardButton(text="🎮 Игра")],
+            [KeyboardButton(text="💳 Оплатить"),     KeyboardButton(text="🆘 Поддержка")],
+        ],
+        resize_keyboard=True,
+        input_field_placeholder="Выберите раздел или задайте вопрос...",
+    )
 
 
 def _segment_kb(bank: str):
@@ -201,6 +226,170 @@ async def cmd_myid(message: Message):
     await message.answer(f"Твой Telegram ID: <code>{message.from_user.id}</code>", parse_mode="HTML")
 
 
+@router.message(Command("menu"))
+async def cmd_menu(message: Message, state: FSMContext):
+    prev = await state.get_data()
+    bank = prev.get("bank")
+    segment = prev.get("segment")
+    if bank:
+        bank_name = _BANK_NAMES.get(bank, bank)
+        segment_name = "Массовый" if segment == "mass" else "Премиальный"
+        await message.answer(
+            f"≡ <b>Меню</b> · {bank_name} · {segment_name} сегмент",
+            parse_mode="HTML",
+            reply_markup=_reply_kb(),
+        )
+    else:
+        await message.answer("🏦 Сначала выберите банк:", reply_markup=_bank_kb())
+
+
+@router.message(F.text.in_(_REPLY_TEXTS))
+async def handle_reply_menu(message: Message, state: FSMContext):
+    t = message.text
+    prev = await state.get_data()
+    bank, segment = prev.get("bank"), prev.get("segment")
+
+    if "Тренировка" in t:
+        from handlers.setup import _scenario_kb
+        from states.training import Training
+        user_id = message.from_user.id
+        if user_id not in ADMIN_IDS:
+            stats = await get_user_stats(user_id)
+            if stats["total"] > 0 and not await is_subscribed(user_id):
+                from handlers.payment import _show_pay_menu
+                await _show_pay_menu(message, user_id, edit=False)
+                return
+        await state.clear()
+        if bank:
+            await state.update_data(bank=bank, segment=segment)
+        await state.set_state(Training.choosing_scenario)
+        await message.answer("Выберите тип клиента:", reply_markup=_scenario_kb())
+
+    elif "Анализ новостей" in t:
+        from handlers.news_analysis import _news_main_kb
+        from states.news_analysis import NewsAnalysis
+        await state.clear()
+        if bank:
+            await state.update_data(bank=bank, segment=segment)
+        await state.set_state(NewsAnalysis.choosing_category)
+        await message.answer(
+            "📰 <b>Анализ новостей</b>\n\nВыберите категорию:",
+            parse_mode="HTML",
+            reply_markup=_news_main_kb(),
+        )
+
+    elif "Анализ акций" in t:
+        from states.stocks import StocksState
+        await state.set_state(StocksState.waiting_input)
+        b = InlineKeyboardBuilder()
+        b.button(text="◀️ Главное меню", callback_data="back_to_menu")
+        await message.answer(
+            "🔍 <b>Анализ акций</b>\n\nВведите тикер или название компании:\n"
+            "<i>Например: SBER, Газпром, Лукойл, YNDX</i>",
+            parse_mode="HTML",
+            reply_markup=b.as_markup(),
+        )
+
+    elif "Обучение" in t:
+        from handlers.learning import _get_course, _MOD_LABELS, _MOD_PRODUCT
+        from services.subscription import is_product_subscribed
+        course = _get_course()
+        kb = InlineKeyboardBuilder()
+        is_admin = message.from_user.id in ADMIN_IDS
+        for mod in course["modules"]:
+            icon, label = _MOD_LABELS.get(mod["id"], ("📚", mod["level"]))
+            product = _MOD_PRODUCT.get(mod["id"])
+            has_access = True
+            if product and not is_admin:
+                has_access = await is_product_subscribed(message.from_user.id, product)
+            if has_access:
+                kb.button(text=f"{icon} {label}", callback_data=f"learn:mod:{mod['id']}")
+        kb.button(text="🔒 Открыть доступ к курсам", callback_data="pay:menu")
+        kb.button(text="◀️ Главное меню", callback_data="back_to_menu")
+        kb.adjust(1)
+        await message.answer(
+            "📚 <b>Обучение</b>\n\nВыберите модуль:",
+            parse_mode="HTML",
+            reply_markup=kb.as_markup(),
+        )
+
+    elif "Учитель" in t:
+        from states.teacher import Teacher
+        from handlers.teacher import _teacher_kb
+        await state.clear()
+        await state.update_data(bank=bank, segment=segment, t_history=[])
+        await state.set_state(Teacher.in_chat)
+        await message.answer(
+            "👨‍🏫 <b>Режим Учителя</b>\n\n"
+            "Задавайте любые вопросы по фондовому рынку, инвестициям и макроэкономике. "
+            "Получите подробный ответ с объяснениями и примерами.\n\n"
+            "Запоминаю весь диалог и учитываю ваши ошибки.\n\n"
+            "📄 <b>Файлы</b> — PDF, Excel, Word, PPTX\n"
+            "🔗 <b>Ссылки</b> — пришлите URL статьи\n"
+            "🎙 <b>Голосовые</b> — спросите голосом",
+            parse_mode="HTML",
+            reply_markup=_teacher_kb(),
+        )
+
+    elif "Игра" in t:
+        from handlers.game import (
+            game_get_or_create_player, game_update_streak, game_set_onboarded,
+            parse_level, xp_bar, LEVEL_UNLOCKS, streak_label, _get_today_events,
+            _game_main_kb, _HOWTOPLAY_TEXT,
+        )
+        await state.clear()
+        player = await game_get_or_create_player(message.from_user.id)
+        if not player.get("onboarded", 1):
+            await game_set_onboarded(message.from_user.id)
+            b = InlineKeyboardBuilder()
+            b.button(text="🚀 Начать играть!", callback_data="game:open")
+            b.adjust(1)
+            await message.answer(_HOWTOPLAY_TEXT, parse_mode="HTML", reply_markup=b.as_markup())
+            return
+        streak = await game_update_streak(message.from_user.id)
+        level, xp_in, xp_need = parse_level(player["xp"])
+        bar = xp_bar(xp_in, xp_need)
+        unlock = LEVEL_UNLOCKS.get(level, "")
+        unlock_line = f"\n🎁 <b>{unlock}</b>" if unlock else ""
+        hints = player.get("hint_charges", 0)
+        boosts = player.get("xp_boost_charges", 0)
+        inv_line = ""
+        if hints or boosts:
+            parts = []
+            if hints:
+                parts.append(f"💡 Подсказок: {hints}")
+            if boosts:
+                parts.append(f"⚡ Бустов XP: {boosts}")
+            inv_line = "\n" + " · ".join(parts)
+        events = _get_today_events()
+        events_line = "\n".join(f"  {ev['emoji']} {ev['text']}" for ev in events)
+        text = (
+            f"🎮 <b>ИНВЕСТОР: ВОСХОЖДЕНИЕ</b>\n"
+            f"<i>Стань легендой фондового рынка России</i>\n\n"
+            f"🎖️ Уровень <b>{level}</b> | XP: {xp_in}/{xp_need}\n"
+            f"[{bar}]{unlock_line}\n"
+            f"💰 ИнвестРубли: <b>{player['coins']:,}</b>"
+            f"{streak_label(streak)}"
+            f"{inv_line}\n\n"
+            f"📰 <b>События дня:</b>\n{events_line}\n\n"
+            f"Выбери действие:"
+        )
+        await message.answer(text, parse_mode="HTML", reply_markup=_game_main_kb())
+
+    elif "Оплатить" in t:
+        from handlers.payment import _show_pay_menu
+        await _show_pay_menu(message, message.from_user.id, edit=False)
+
+    elif "Поддержка" in t:
+        from handlers.support import _support_menu_kb
+        await state.clear()
+        await message.answer(
+            "🆘 <b>Поддержка</b>\n\nВыберите тему обращения:",
+            parse_mode="HTML",
+            reply_markup=_support_menu_kb(),
+        )
+
+
 @router.message(Command("cancel"))
 async def cmd_cancel(message: Message, state: FSMContext):
     prev = await state.get_data()
@@ -255,6 +444,10 @@ async def segment_select(callback: CallbackQuery, state: FSMContext):
         f"✅ <b>{bank_name} · {segment_name} сегмент</b>\n\nВыберите раздел:",
         parse_mode="HTML",
         reply_markup=_main_kb(callback.from_user.id, token or ""),
+    )
+    await callback.message.answer(
+        "Разделы также доступны через кнопки меню 👇",
+        reply_markup=_reply_kb(),
     )
 
 

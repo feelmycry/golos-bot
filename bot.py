@@ -4,7 +4,7 @@ import os
 
 from aiogram import Bot, Dispatcher
 from aiogram.fsm.storage.memory import MemoryStorage
-from aiogram.types import BotCommand
+from aiogram.types import BotCommand, MenuButtonCommands
 
 from config import TELEGRAM_TOKEN, REDIS_URL, ADMIN_IDS
 from handlers import start, setup, dialog, news_analysis, briefing, admin, stocks, learning, game, payment, support, teacher
@@ -68,9 +68,11 @@ async def main():
 
     await bot.set_my_commands([
         BotCommand(command="start", description="🏠 Главное меню"),
+        BotCommand(command="menu", description="≡ Меню разделов"),
         BotCommand(command="cancel", description="❌ Отменить и вернуться в меню"),
         BotCommand(command="myid", description="🔑 Мой Telegram ID"),
     ])
+    await bot.set_chat_menu_button(menu_button=MenuButtonCommands())
 
     logging.info("Bot started. ADMIN_IDS=%s", ADMIN_IDS)
     await dp.start_polling(bot, allowed_updates=["message", "callback_query", "pre_checkout_query"])
