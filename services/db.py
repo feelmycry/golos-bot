@@ -1399,6 +1399,49 @@ async def log_voice_message(user_id: int, session_id: int | None, file_id: str, 
         pass
 
 
+async def get_voice_dates() -> list[dict]:
+    """Return list of distinct dates with voice message counts, newest first."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        rows = await (await db.execute(
+            """SELECT date(created_at) AS day, COUNT(*) AS cnt
+               FROM voice_messages
+               GROUP BY day
+               ORDER BY day DESC
+               LIMIT 90"""
+        )).fetchall()
+        return [dict(r) for r in rows]
+
+
+async def get_voices_for_date(date_str: str) -> list[dict]:
+    """Return all voice messages for a given date (YYYY-MM-DD)."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        rows = await (await db.execute(
+            """SELECT v.id, v.user_id, v.file_id, v.transcription, v.created_at,
+                      u.username, u.first_name
+               FROM voice_messages v LEFT JOIN users u ON u.telegram_id = v.user_id
+               WHERE date(v.created_at) = ?
+               ORDER BY v.created_at DESC""",
+            (date_str,)
+        )).fetchall()
+        return [dict(r) for r in rows]
+
+
+async def get_voice_by_id(voice_id: int) -> dict | None:
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(
+            """SELECT v.id, v.user_id, v.file_id, v.transcription, v.created_at,
+                      u.username, u.first_name
+               FROM voice_messages v LEFT JOIN users u ON u.telegram_id = v.user_id
+               WHERE v.id = ?""",
+            (voice_id,)
+        )
+        row = await cur.fetchone()
+        return dict(row) if row else None
+
+
 async def get_voice_messages(user_id: int | None = None, limit: int = 25) -> list[dict]:
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row

@@ -18,6 +18,7 @@ from services.db import (
     get_recent_activity, get_user_activity, get_all_user_ids,
     get_voice_messages, get_teacher_files,
     get_activity_dates, get_activity_for_date,
+    get_voice_dates, get_voices_for_date, get_voice_by_id,
 )
 from services.subscription import (
     grant_subscription, get_subscription_info, PLANS,
@@ -666,31 +667,73 @@ async def admin_activity_user_prompt(callback: CallbackQuery, state: FSMContext)
 @router.callback_query(F.data == "admin:voices")
 async def admin_voices(callback: CallbackQuery):
     await callback.answer()
-    rows = await get_voice_messages(limit=20)
-    if not rows:
+    dates = await get_voice_dates()
+    if not dates:
         b = InlineKeyboardBuilder()
         b.button(text="← Главное меню", callback_data="admin:main")
         await callback.message.edit_text("🎙 Голосовых сообщений пока нет.", reply_markup=b.as_markup())
         return
 
-    lines = ["🎙 <b>Последние голосовые сообщения</b>\n"]
     b = InlineKeyboardBuilder()
+    for d in dates:
+        day = d["day"]
+        cnt = d["cnt"]
+        day_fmt = f"{day[8:10]}.{day[5:7]}.{day[:4]}"
+        b.button(text=f"🎙 {day_fmt}  —  {cnt} голосовых", callback_data=f"admin:voices_day:{day}")
+    b.button(text="🎙 По пользователю", callback_data="admin:voices_user")
+    b.button(text="← Главное меню", callback_data="admin:main")
+    b.adjust(1)
+    await callback.message.edit_text(
+        "🎙 <b>Голосовые сообщения</b>\n\nВыберите дату:",
+        parse_mode="HTML",
+        reply_markup=b.as_markup(),
+    )
+
+
+@router.callback_query(F.data.startswith("admin:voices_day:"))
+async def admin_voices_day(callback: CallbackQuery):
+    await callback.answer()
+    date_str = callback.data[len("admin:voices_day:"):]
+    rows = await get_voices_for_date(date_str)
+    day_fmt = f"{date_str[8:10]}.{date_str[5:7]}.{date_str[:4]}"
+
+    b = InlineKeyboardBuilder()
+    if not rows:
+        b.button(text="← К датам", callback_data="admin:voices")
+        await callback.message.edit_text(
+            f"🎙 <b>{day_fmt}</b> — нет голосовых.", parse_mode="HTML", reply_markup=b.as_markup()
+        )
+        return
+
+    lines = [f"🎙 <b>Голосовые за {day_fmt}</b> — {len(rows)} сообщений\n"]
     for r in rows:
-        t = (r["created_at"] or "")[:16].replace("T", " ")[5:]
+        t = (r["created_at"] or "")[11:16]
         name = html.escape(r["first_name"] or str(r["user_id"]))
         transcript = html.escape((r["transcription"] or "")[:80])
         lines.append(f"<code>{t}</code> <b>{name}</b>\n  <i>«{transcript}»</i>")
         b.button(
-            text=f"▶️ Прослушать — {name} {t}",
+            text=f"▶️ {t} — {name}",
             callback_data=f"admin:play_voice:{r['id']}:{r['user_id']}",
         )
-    b.button(text="🎙 По пользователю", callback_data="admin:voices_user")
+    b.button(text="← К датам", callback_data="admin:voices")
     b.button(text="← Главное меню", callback_data="admin:main")
     b.adjust(1)
+
     text = "\n".join(lines)
-    if len(text) > 3800:
-        text = text[:3790] + "\n…"
-    await callback.message.edit_text(text, parse_mode="HTML", reply_markup=b.as_markup())
+    chunks = []
+    while len(text) > 3800:
+        split_at = text.rfind("\n", 0, 3800)
+        if split_at == -1:
+            split_at = 3800
+        chunks.append(text[:split_at])
+        text = text[split_at:].lstrip("\n")
+    chunks.append(text)
+    for i, chunk in enumerate(chunks):
+        markup = b.as_markup() if i == len(chunks) - 1 else None
+        if i == 0:
+            await callback.message.edit_text(chunk, parse_mode="HTML", reply_markup=markup)
+        else:
+            await callback.message.answer(chunk, parse_mode="HTML", reply_markup=markup)
 
 
 @router.callback_query(F.data.startswith("admin:play_voice:"))
@@ -698,9 +741,7 @@ async def admin_play_voice(callback: CallbackQuery):
     await callback.answer()
     parts = callback.data.split(":")
     voice_id = int(parts[2])
-    user_id = int(parts[3])
-    rows = await get_voice_messages(user_id=user_id, limit=50)
-    voice = next((r for r in rows if r["id"] == voice_id), None)
+    voice = await get_voice_by_id(voice_id)
     if not voice:
         await callback.answer("Голосовое не найдено.", show_alert=True)
         return
