@@ -250,6 +250,16 @@ async def init_db() -> None:
                 created_at               TEXT    DEFAULT CURRENT_TIMESTAMP
             )
         """)
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS teacher_files (
+                id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id    INTEGER NOT NULL,
+                file_id    TEXT    NOT NULL,
+                file_name  TEXT,
+                file_type  TEXT,
+                created_at TEXT    DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
         for col in (
             "referrer_discount_used INTEGER DEFAULT 0",
             "referrer_discount_product TEXT",
@@ -1374,6 +1384,42 @@ async def get_voice_messages(user_id: int | None = None, limit: int = 25) -> lis
                           u.username, u.first_name
                    FROM voice_messages v LEFT JOIN users u ON u.telegram_id = v.user_id
                    ORDER BY v.created_at DESC LIMIT ?""",
+                (limit,)
+            )).fetchall()
+        return [dict(r) for r in rows]
+
+
+# ── Teacher files ──────────────────────────────────────────────────────────────
+
+async def log_teacher_file(user_id: int, file_id: str, file_name: str, file_type: str) -> None:
+    try:
+        async with aiosqlite.connect(DB_PATH) as db:
+            await db.execute(
+                "INSERT INTO teacher_files (user_id, file_id, file_name, file_type) VALUES (?, ?, ?, ?)",
+                (user_id, file_id, file_name, file_type)
+            )
+            await db.commit()
+    except Exception:
+        pass
+
+
+async def get_teacher_files(user_id: int | None = None, limit: int = 30) -> list[dict]:
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        if user_id:
+            rows = await (await db.execute(
+                """SELECT f.id, f.user_id, f.file_id, f.file_name, f.file_type, f.created_at,
+                          u.username, u.first_name
+                   FROM teacher_files f LEFT JOIN users u ON u.telegram_id = f.user_id
+                   WHERE f.user_id = ? ORDER BY f.created_at DESC LIMIT ?""",
+                (user_id, limit)
+            )).fetchall()
+        else:
+            rows = await (await db.execute(
+                """SELECT f.id, f.user_id, f.file_id, f.file_name, f.file_type, f.created_at,
+                          u.username, u.first_name
+                   FROM teacher_files f LEFT JOIN users u ON u.telegram_id = f.user_id
+                   ORDER BY f.created_at DESC LIMIT ?""",
                 (limit,)
             )).fetchall()
         return [dict(r) for r in rows]

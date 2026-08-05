@@ -16,7 +16,7 @@ from services.db import (
     get_admin_stats, get_all_sessions_export,
     get_user_sessions, set_user_blocked, get_user_by_username,
     get_recent_activity, get_user_activity, get_all_user_ids,
-    get_voice_messages,
+    get_voice_messages, get_teacher_files,
 )
 from services.subscription import (
     grant_subscription, get_subscription_info, PLANS,
@@ -98,6 +98,7 @@ def _main_kb():
     b.button(text="🤝 Рефералы",         callback_data="admin:referrals")
     b.button(text="📍 Активность",       callback_data="admin:activity")
     b.button(text="🎙 Голосовые",        callback_data="admin:voices")
+    b.button(text="📂 Файлы Учителя",   callback_data="admin:teacher_files")
     b.button(text="📢 Рассылка",         callback_data="admin:broadcast")
     b.button(text="✉️ Написать юзеру",   callback_data="admin:direct_msg")
     b.button(text="🎁 Выдать доступ",    callback_data="admin:grant")
@@ -692,6 +693,61 @@ async def admin_voices_user_prompt(callback: CallbackQuery, state: FSMContext):
     await callback.message.edit_text(
         "🎙 <b>Голосовые пользователя</b>\n\nВведите ID или @username:",
         parse_mode="HTML", reply_markup=b.as_markup()
+    )
+
+
+# ── Teacher files ─────────────────────────────────────────────────────────────
+
+_FILE_TYPE_ICONS = {"pdf": "📄", "docx": "📝", "doc": "📝", "xlsx": "📊", "xls": "📊", "pptx": "📊"}
+
+
+@router.callback_query(F.data == "admin:teacher_files")
+async def admin_teacher_files(callback: CallbackQuery):
+    await callback.answer()
+    rows = await get_teacher_files(limit=30)
+    if not rows:
+        b = InlineKeyboardBuilder()
+        b.button(text="← Главное меню", callback_data="admin:main")
+        await callback.message.edit_text("📂 Файлов в разделе Учитель пока нет.", reply_markup=b.as_markup())
+        return
+
+    lines = ["📂 <b>Файлы раздела Учитель</b>\n"]
+    b = InlineKeyboardBuilder()
+    for r in rows:
+        t = (r["created_at"] or "")[:16].replace("T", " ")[5:]
+        name = html.escape(r["first_name"] or str(r["user_id"]))
+        fname = html.escape(r["file_name"] or "—")
+        ftype = r["file_type"] or "?"
+        icon = _FILE_TYPE_ICONS.get(ftype, "📎")
+        lines.append(f"<code>{t}</code> <b>{name}</b> · {icon} {fname}")
+        b.button(
+            text=f"⬇️ {fname} ({ftype}) — {name} {t}",
+            callback_data=f"admin:dl_tfile:{r['id']}",
+        )
+    b.button(text="← Главное меню", callback_data="admin:main")
+    b.adjust(1)
+    text = "\n".join(lines)
+    if len(text) > 3800:
+        text = text[:3790] + "\n…"
+    await callback.message.edit_text(text, parse_mode="HTML", reply_markup=b.as_markup())
+
+
+@router.callback_query(F.data.startswith("admin:dl_tfile:"))
+async def admin_dl_teacher_file(callback: CallbackQuery):
+    await callback.answer("Отправляю файл...")
+    file_id_part = int(callback.data[len("admin:dl_tfile:"):])
+    rows = await get_teacher_files(limit=200)
+    row = next((r for r in rows if r["id"] == file_id_part), None)
+    if not row:
+        await callback.answer("Файл не найден.", show_alert=True)
+        return
+    name = html.escape(row["first_name"] or str(row["user_id"]))
+    t = (row["created_at"] or "")[:16].replace("T", " ")
+    fname = row["file_name"] or "document"
+    await callback.message.answer_document(
+        document=row["file_id"],
+        caption=f"📂 <b>{html.escape(fname)}</b>\n👤 {name} · {t}",
+        parse_mode="HTML",
     )
 
 

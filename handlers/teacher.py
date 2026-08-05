@@ -12,6 +12,7 @@ from aiogram.utils.keyboard import InlineKeyboardBuilder
 from states.teacher import Teacher
 from services.claude import teacher_chat, teacher_chat_with_pdf
 from services.whisper import transcribe_voice
+from services.db import log_teacher_file
 
 router = Router()
 
@@ -379,6 +380,8 @@ async def teacher_document(message: Message, state: FSMContext, bot: Bot):
         await status.delete()
         await message.answer(f"❌ Не удалось скачать файл: {e}")
         return
+
+    await log_teacher_file(message.from_user.id, doc.file_id, fname, ext)
 
     data = await state.get_data()
     history: list = list(data.get("t_history", []))
