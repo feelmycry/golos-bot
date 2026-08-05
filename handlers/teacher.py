@@ -17,6 +17,27 @@ router = Router()
 _URL_RE = re.compile(r'https?://[^\s<>"\']+')
 _SUPPORTED_EXTS = {'pdf', 'docx', 'doc', 'xlsx', 'xls', 'pptx'}
 
+_BROWSER_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) "
+        "Chrome/125.0.0.0 Safari/537.36"
+    ),
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+    "Accept-Language": "ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7",
+    "Accept-Encoding": "gzip, deflate, br",
+    "DNT": "1",
+    "Connection": "keep-alive",
+    "Upgrade-Insecure-Requests": "1",
+}
+
+_PLAYWRIGHT_AVAILABLE = True
+try:
+    from playwright.async_api import async_playwright
+    from playwright_stealth import Stealth
+except ImportError:
+    _PLAYWRIGHT_AVAILABLE = False
+
 
 def _teacher_kb():
     b = InlineKeyboardBuilder()
@@ -26,37 +47,111 @@ def _teacher_kb():
     return b.as_markup()
 
 
-async def _send_long(message: Message, text: str, **kwargs):
-    """Split and send text that may exceed Telegram's 4096 char limit."""
-    limit = 4000
+def _split_html_safe(text: str, limit: int = 4000) -> list[str]:
+    """Split text at paragraph/line boundaries without cutting HTML tags."""
+    chunks = []
     while text:
         if len(text) <= limit:
-            await message.answer(text, **kwargs)
-            return
-        split = text.rfind('\n', 0, limit)
+            chunks.append(text)
+            break
+        # Prefer double newline (paragraph break)
+        split = text.rfind('\n\n', 0, limit)
+        if split < 300:
+            split = text.rfind('\n', 0, limit)
         if split < 100:
             split = limit
-        await message.answer(text[:split], parse_mode=kwargs.get('parse_mode'))
+        chunk = text[:split]
+        # Don't cut in the middle of an open HTML tag
+        last_open = chunk.rfind('<')
+        last_close = chunk.rfind('>')
+        if last_open > last_close:
+            split = last_open
+            chunk = text[:split]
+        chunks.append(chunk)
         text = text[split:].lstrip('\n')
+    return chunks
 
 
-async def _fetch_url_text(url: str) -> str | None:
+async def _send_long(message: Message, text: str, **kwargs):
+    """Send text split into Telegram-safe chunks, keyboard on last chunk only."""
+    chunks = _split_html_safe(text)
+    reply_markup = kwargs.pop('reply_markup', None)
+    parse_mode = kwargs.get('parse_mode')
+
+    for i, chunk in enumerate(chunks):
+        is_last = (i == len(chunks) - 1)
+        try:
+            await message.answer(
+                chunk,
+                reply_markup=reply_markup if is_last else None,
+                **kwargs,
+            )
+        except Exception:
+            # Fallback: send without HTML if parse fails
+            await message.answer(
+                chunk,
+                reply_markup=reply_markup if is_last else None,
+            )
+
+
+def _html_to_text(html: str) -> str:
+    """Extract clean text from HTML page."""
+    soup = BeautifulSoup(html, 'html.parser')
+    for tag in soup(['script', 'style', 'nav', 'footer', 'header', 'aside', 'ads', 'noscript']):
+        tag.decompose()
+    text = soup.get_text(separator='\n', strip=True)
+    return re.sub(r'\n{3,}', '\n\n', text)[:15000]
+
+
+async def _fetch_url_aiohttp(url: str) -> str | None:
+    """Fast fetch via aiohttp — works for most open sites."""
     try:
-        headers = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'}
         timeout = aiohttp.ClientTimeout(total=15)
-        async with aiohttp.ClientSession() as session:
-            async with session.get(url, headers=headers, timeout=timeout) as resp:
+        async with aiohttp.ClientSession(headers=_BROWSER_HEADERS) as session:
+            async with session.get(url, timeout=timeout, allow_redirects=True) as resp:
                 if resp.status != 200:
                     return None
                 html = await resp.text(errors='replace')
-        soup = BeautifulSoup(html, 'html.parser')
-        for tag in soup(['script', 'style', 'nav', 'footer', 'header', 'aside', 'ads']):
-            tag.decompose()
-        text = soup.get_text(separator='\n', strip=True)
-        text = re.sub(r'\n{3,}', '\n\n', text)
-        return text[:15000]
+        result = _html_to_text(html)
+        return result if len(result) > 200 else None
     except Exception:
         return None
+
+
+async def _fetch_url_playwright(url: str) -> str | None:
+    """Playwright+stealth fallback for sites that block simple requests."""
+    if not _PLAYWRIGHT_AVAILABLE:
+        return None
+    try:
+        async with async_playwright() as p:
+            browser = await p.chromium.launch(
+                headless=True,
+                args=["--disable-blink-features=AutomationControlled", "--no-sandbox"],
+            )
+            context = await browser.new_context(
+                user_agent=_BROWSER_HEADERS["User-Agent"],
+                locale="ru-RU",
+                viewport={"width": 1280, "height": 900},
+            )
+            page = await context.new_page()
+            await Stealth().apply_stealth_async(page)
+            await page.goto(url, timeout=25000, wait_until='domcontentloaded')
+            await page.wait_for_timeout(2000)
+            content = await page.content()
+            await browser.close()
+        result = _html_to_text(content)
+        return result if len(result) > 200 else None
+    except Exception:
+        return None
+
+
+async def _fetch_url_text(url: str) -> tuple[str | None, bool]:
+    """Returns (text, used_playwright). Tries aiohttp first, playwright as fallback."""
+    text = await _fetch_url_aiohttp(url)
+    if text:
+        return text, False
+    text = await _fetch_url_playwright(url)
+    return text, True
 
 
 def _extract_docx(file_bytes: bytes) -> str:
@@ -66,7 +161,6 @@ def _extract_docx(file_bytes: bytes) -> str:
     for p in doc.paragraphs:
         if p.text.strip():
             parts.append(p.text)
-    # Also extract tables
     for table in doc.tables:
         for row in table.rows:
             cells = [c.text.strip() for c in row.cells if c.text.strip()]
@@ -154,7 +248,7 @@ async def teacher_voice(message: Message, state: FSMContext, bot: Bot):
         return
     await thinking.delete()
     if not text:
-        await message.answer("❌ Не удалось распознать речь. Попробуйте ещё раз или напишите текстом.")
+        await message.answer("❌ Не удалось распознать речь. Попробуйте текстом.")
         return
     await message.answer(f"🎙 <i>Распознано:</i> {text}", parse_mode="HTML")
     await _process_text_question(message, state, text)
@@ -165,7 +259,10 @@ async def teacher_document(message: Message, state: FSMContext, bot: Bot):
     doc = message.document
     fname = doc.file_name or "document"
     ext = fname.rsplit('.', 1)[-1].lower() if '.' in fname else ''
-    question = (message.caption or "").strip() or "Проанализируй этот документ подробно. Дай детальный разбор содержимого, ключевые выводы и практические рекомендации."
+    question = (message.caption or "").strip() or (
+        "Проанализируй этот документ подробно. "
+        "Дай детальный разбор содержимого, ключевые выводы и практические рекомендации."
+    )
 
     if ext not in _SUPPORTED_EXTS:
         await message.answer(
@@ -204,8 +301,7 @@ async def teacher_document(message: Message, state: FSMContext, bot: Bot):
                 return
             user_msg = (
                 f"Пользователь прислал документ Word «{fname}».\n\n"
-                f"Содержимое:\n{extracted[:20000]}\n\n"
-                f"Запрос: {question}"
+                f"Содержимое:\n{extracted[:20000]}\n\nЗапрос: {question}"
             )
             answer = await teacher_chat(history + [{"role": "user", "content": user_msg}])
             user_msg = f"[Word: {fname}] {question}"
@@ -218,8 +314,7 @@ async def teacher_document(message: Message, state: FSMContext, bot: Bot):
                 return
             user_msg = (
                 f"Пользователь прислал таблицу Excel «{fname}».\n\n"
-                f"Данные из таблицы:\n{extracted[:20000]}\n\n"
-                f"Запрос: {question}"
+                f"Данные:\n{extracted[:20000]}\n\nЗапрос: {question}"
             )
             answer = await teacher_chat(history + [{"role": "user", "content": user_msg}])
             user_msg = f"[Excel: {fname}] {question}"
@@ -232,8 +327,7 @@ async def teacher_document(message: Message, state: FSMContext, bot: Bot):
                 return
             user_msg = (
                 f"Пользователь прислал презентацию PowerPoint «{fname}».\n\n"
-                f"Содержимое слайдов:\n{extracted[:20000]}\n\n"
-                f"Запрос: {question}"
+                f"Слайды:\n{extracted[:20000]}\n\nЗапрос: {question}"
             )
             answer = await teacher_chat(history + [{"role": "user", "content": user_msg}])
             user_msg = f"[PPTX: {fname}] {question}"
@@ -245,8 +339,7 @@ async def teacher_document(message: Message, state: FSMContext, bot: Bot):
         await status.delete()
         missing = str(e).split("'")[-2] if "'" in str(e) else str(e)
         await message.answer(
-            f"❌ Библиотека <code>{missing}</code> не установлена на сервере. "
-            f"Обратитесь к администратору.",
+            f"❌ Библиотека <code>{missing}</code> не установлена. Обратитесь к администратору.",
             parse_mode="HTML",
         )
         return
@@ -256,11 +349,9 @@ async def teacher_document(message: Message, state: FSMContext, bot: Bot):
         return
 
     await status.delete()
-
     history.append({"role": "user", "content": user_msg})
     history.append({"role": "assistant", "content": answer})
     await state.update_data(t_history=history[-30:])
-
     await _send_long(message, answer, parse_mode="HTML", reply_markup=_teacher_kb())
 
 
@@ -278,18 +369,22 @@ async def _process_text_question(message: Message, state: FSMContext, text: str)
 
     if urls:
         status = await message.answer("🔗 Читаю страницу по ссылке...")
-        url_texts = []
+        url_parts = []
         for url in urls[:2]:
-            page_text = await _fetch_url_text(url)
+            page_text, used_pw = await _fetch_url_text(url)
             if page_text:
-                url_texts.append(f"Содержимое страницы {url}:\n{page_text}")
+                url_parts.append(f"Содержимое страницы {url}:\n{page_text}")
             else:
-                await message.answer(f"⚠️ Не удалось прочитать: {url}")
+                await message.answer(
+                    f"⚠️ Не удалось прочитать страницу — сайт блокирует автоматические запросы.\n"
+                    f"<code>{url}</code>",
+                    parse_mode="HTML",
+                )
         await status.delete()
-        if url_texts:
+        if url_parts:
             api_content = (
-                f"Пользователь прислал ссылку и задал вопрос.\n\n"
-                + "\n\n".join(url_texts)
+                "Пользователь прислал ссылку и задал вопрос.\n\n"
+                + "\n\n".join(url_parts)
                 + f"\n\nЗапрос пользователя: {text}"
             )
 
@@ -303,9 +398,7 @@ async def _process_text_question(message: Message, state: FSMContext, text: str)
         return
 
     await thinking.delete()
-
     history.append({"role": "user", "content": text})
     history.append({"role": "assistant", "content": answer})
     await state.update_data(t_history=history[-30:])
-
     await _send_long(message, answer, parse_mode="HTML", reply_markup=_teacher_kb())

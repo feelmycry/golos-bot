@@ -344,7 +344,7 @@ async def teacher_chat(messages: list) -> str:
     """Multi-turn educational conversation on markets/investments/macroeconomics."""
     response = await _get_client().messages.create(
         model="claude-sonnet-4-6",
-        max_tokens=2000,
+        max_tokens=4096,
         system=_build_teacher_system(),
         messages=messages[-30:],
     )
@@ -371,7 +371,7 @@ async def teacher_chat_with_pdf(history: list, pdf_bytes: bytes, filename: str, 
     }]
     response = await _get_client().messages.create(
         model="claude-sonnet-4-6",
-        max_tokens=2000,
+        max_tokens=4096,
         system=_build_teacher_system(),
         messages=messages[-30:],
     )
