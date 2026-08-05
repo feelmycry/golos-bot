@@ -1334,11 +1334,11 @@ async def get_recent_activity(limit: int = 50) -> list[dict]:
 
 
 async def get_activity_dates() -> list[dict]:
-    """Return list of distinct dates with event counts, newest first."""
+    """Return list of distinct dates (Moscow UTC+3) with event counts, newest first."""
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
         rows = await (await db.execute(
-            """SELECT date(created_at) AS day, COUNT(*) AS cnt
+            """SELECT date(created_at, '+3 hours') AS day, COUNT(*) AS cnt
                FROM user_activity
                WHERE NOT (detail LIKE 'admin:%')
                GROUP BY day
@@ -1349,15 +1349,16 @@ async def get_activity_dates() -> list[dict]:
 
 
 async def get_activity_for_date(date_str: str) -> list[dict]:
-    """Return all activity rows for a given date (YYYY-MM-DD)."""
+    """Return all activity rows for a given date in Moscow time (YYYY-MM-DD)."""
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
         rows = await (await db.execute(
-            """SELECT a.user_id, a.action, a.detail, a.created_at,
+            """SELECT a.user_id, a.action, a.detail,
+                      datetime(a.created_at, '+3 hours') AS created_at,
                       u.username, u.first_name
                FROM user_activity a
                LEFT JOIN users u ON u.telegram_id = a.user_id
-               WHERE date(a.created_at) = ?
+               WHERE date(a.created_at, '+3 hours') = ?
                  AND NOT (a.detail LIKE 'admin:%')
                ORDER BY a.created_at DESC""",
             (date_str,)
@@ -1399,12 +1400,45 @@ async def log_voice_message(user_id: int, session_id: int | None, file_id: str, 
         pass
 
 
-async def get_voice_dates() -> list[dict]:
-    """Return list of distinct dates with voice message counts, newest first."""
+async def get_session_dates() -> list[dict]:
+    """Distinct dates (Moscow UTC+3) with session counts, newest first."""
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
         rows = await (await db.execute(
-            """SELECT date(created_at) AS day, COUNT(*) AS cnt
+            """SELECT date(started_at, '+3 hours') AS day, COUNT(*) AS cnt
+               FROM sessions
+               GROUP BY day
+               ORDER BY day DESC
+               LIMIT 90"""
+        )).fetchall()
+        return [dict(r) for r in rows]
+
+
+async def get_sessions_for_date(date_str: str) -> list[dict]:
+    """All sessions for a given date in Moscow time (YYYY-MM-DD)."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        rows = await (await db.execute(
+            """SELECT s.id, s.user_id, s.stage, s.product, s.cohort,
+                      s.is_complete, s.started_at, s.completed_at,
+                      json_array_length(s.messages) AS msg_count,
+                      datetime(s.started_at, '+3 hours') AS started_msk,
+                      datetime(s.completed_at, '+3 hours') AS completed_msk,
+                      u.first_name, u.username
+               FROM sessions s JOIN users u ON s.user_id = u.telegram_id
+               WHERE date(s.started_at, '+3 hours') = ?
+               ORDER BY s.started_at DESC""",
+            (date_str,)
+        )).fetchall()
+        return [dict(r) for r in rows]
+
+
+async def get_voice_dates() -> list[dict]:
+    """Return list of distinct dates (Moscow UTC+3) with voice message counts, newest first."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        rows = await (await db.execute(
+            """SELECT date(created_at, '+3 hours') AS day, COUNT(*) AS cnt
                FROM voice_messages
                GROUP BY day
                ORDER BY day DESC
@@ -1414,14 +1448,15 @@ async def get_voice_dates() -> list[dict]:
 
 
 async def get_voices_for_date(date_str: str) -> list[dict]:
-    """Return all voice messages for a given date (YYYY-MM-DD)."""
+    """Return all voice messages for a given date in Moscow time (YYYY-MM-DD)."""
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
         rows = await (await db.execute(
-            """SELECT v.id, v.user_id, v.file_id, v.transcription, v.created_at,
+            """SELECT v.id, v.user_id, v.file_id, v.transcription,
+                      datetime(v.created_at, '+3 hours') AS created_at,
                       u.username, u.first_name
                FROM voice_messages v LEFT JOIN users u ON u.telegram_id = v.user_id
-               WHERE date(v.created_at) = ?
+               WHERE date(v.created_at, '+3 hours') = ?
                ORDER BY v.created_at DESC""",
             (date_str,)
         )).fetchall()

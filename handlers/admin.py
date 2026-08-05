@@ -19,6 +19,7 @@ from services.db import (
     get_voice_messages, get_teacher_files,
     get_activity_dates, get_activity_for_date,
     get_voice_dates, get_voices_for_date, get_voice_by_id,
+    get_session_dates, get_sessions_for_date,
 )
 from services.subscription import (
     grant_subscription, get_subscription_info, PLANS,
@@ -176,14 +177,13 @@ async def admin_stats(callback: CallbackQuery):
 
 # ── Sessions ──────────────────────────────────────────────────────────────────
 
-def _sessions_kb():
+def _sessions_stats_kb():
     b = InlineKeyboardBuilder()
-    b.button(text="📈 По этапам",      callback_data="admin:sess:stages")
-    b.button(text="🛍 По продуктам",   callback_data="admin:sess:products")
-    b.button(text="👤 По когортам",    callback_data="admin:sess:cohorts")
-    b.button(text="🕐 Последние 50",   callback_data="admin:sess:recent")
-    b.button(text="← Главное меню",   callback_data="admin:main")
-    b.adjust(2, 2, 1)
+    b.button(text="📈 По этапам",    callback_data="admin:sess:stages")
+    b.button(text="🛍 По продуктам", callback_data="admin:sess:products")
+    b.button(text="👤 По когортам",  callback_data="admin:sess:cohorts")
+    b.button(text="← Главное меню", callback_data="admin:main")
+    b.adjust(2, 1, 1)
     return b.as_markup()
 
 
@@ -193,11 +193,79 @@ async def admin_sessions(callback: CallbackQuery):
         await callback.answer()
         return
     await callback.answer()
-    await callback.message.edit_text(
-        "🗂 <b>Сессии</b>\n\nВыберите разрез:",
-        parse_mode="HTML",
-        reply_markup=_sessions_kb(),
-    )
+    dates = await get_session_dates()
+    b = InlineKeyboardBuilder()
+    for d in dates:
+        day = d["day"]
+        cnt = d["cnt"]
+        day_fmt = f"{day[8:10]}.{day[5:7]}.{day[:4]}"
+        b.button(text=f"📅 {day_fmt}  —  {cnt} сессий", callback_data=f"admin:sess_day:{day}")
+    b.button(text="📈 По этапам",    callback_data="admin:sess:stages")
+    b.button(text="🛍 По продуктам", callback_data="admin:sess:products")
+    b.button(text="👤 По когортам",  callback_data="admin:sess:cohorts")
+    b.button(text="← Главное меню", callback_data="admin:main")
+    b.adjust(1)
+    text = "🗂 <b>Сессии</b>\n\nВыберите дату или сводный разрез:" if dates else "🗂 <b>Сессии</b>\n\nСессий пока нет."
+    await callback.message.edit_text(text, parse_mode="HTML", reply_markup=b.as_markup())
+
+
+@router.callback_query(F.data.startswith("admin:sess_day:"))
+async def admin_sess_day(callback: CallbackQuery):
+    if callback.from_user.id not in ADMIN_IDS:
+        await callback.answer()
+        return
+    await callback.answer()
+    date_str = callback.data[len("admin:sess_day:"):]
+    rows = await get_sessions_for_date(date_str)
+    day_fmt = f"{date_str[8:10]}.{date_str[5:7]}.{date_str[:4]}"
+
+    b = InlineKeyboardBuilder()
+    b.button(text="← К датам", callback_data="admin:sessions")
+    b.button(text="← Главное меню", callback_data="admin:main")
+    b.adjust(1)
+
+    if not rows:
+        await callback.message.edit_text(
+            f"🗂 <b>{day_fmt}</b> — сессий нет.", parse_mode="HTML", reply_markup=b.as_markup()
+        )
+        return
+
+    done = sum(1 for r in rows if r["is_complete"])
+    lines = [f"🗂 <b>Сессии за {day_fmt}</b> — {len(rows)} всего, завершено {done}\n"]
+    for r in rows:
+        status = "✅" if r["is_complete"] else "🔄"
+        stage = _STAGE_LABELS.get(r["stage"] or "", r["stage"] or "—")
+        product = html.escape(r["product"] or "—")
+        name = html.escape(r["first_name"] or "—")
+        msgs = r["msg_count"] or 0
+        started = (r["started_msk"] or "")[11:16]  # HH:MM Москва
+        dur_str = ""
+        if r["is_complete"] and r["started_at"] and r["completed_at"]:
+            from datetime import datetime as _dt
+            try:
+                s = _dt.fromisoformat(r["started_at"])
+                c = _dt.fromisoformat(r["completed_at"])
+                dur = round((c - s).total_seconds() / 60)
+                dur_str = f" | {dur} мин"
+            except Exception:
+                pass
+        lines.append(f"{status} <code>{started}</code> {name} | {stage} | {product} | {msgs} сообщ{dur_str}")
+
+    full_text = "\n".join(lines)
+    chunks = []
+    while len(full_text) > 3800:
+        split_at = full_text.rfind("\n", 0, 3800)
+        if split_at == -1:
+            split_at = 3800
+        chunks.append(full_text[:split_at])
+        full_text = full_text[split_at:].lstrip("\n")
+    chunks.append(full_text)
+    for i, chunk in enumerate(chunks):
+        markup = b.as_markup() if i == len(chunks) - 1 else None
+        if i == 0:
+            await callback.message.edit_text(chunk, parse_mode="HTML", reply_markup=markup)
+        else:
+            await callback.message.answer(chunk, parse_mode="HTML", reply_markup=markup)
 
 
 @router.callback_query(F.data == "admin:sess:stages")
@@ -265,39 +333,6 @@ async def admin_sess_cohorts(callback: CallbackQuery):
     b = InlineKeyboardBuilder()
     b.button(text="← Сессии", callback_data="admin:sessions")
     await callback.message.edit_text("\n".join(lines), parse_mode="HTML", reply_markup=b.as_markup())
-
-
-@router.callback_query(F.data == "admin:sess:recent")
-async def admin_sess_recent(callback: CallbackQuery):
-    if callback.from_user.id not in ADMIN_IDS:
-        await callback.answer()
-        return
-    await callback.answer()
-    st = await get_admin_stats()
-    lines = ["🕐 <b>Последние 50 сессий</b>\n"]
-    if st["recent"]:
-        for r in st["recent"]:
-            stage = _STAGE_LABELS.get(r["stage"], r["stage"])
-            status = "✅" if r["is_complete"] else "🔄"
-            started = r["started_at"][:16] if r["started_at"] else "?"
-            lines.append(
-                f"{status} {html.escape(r['first_name'] or '—')} | {stage} | "
-                f"{html.escape(r['product'] or '—')} | {r['msg_count']} сообщ | {started}"
-            )
-    else:
-        lines.append("<i>Нет данных</i>")
-
-    b = InlineKeyboardBuilder()
-    b.button(text="← Сессии", callback_data="admin:sessions")
-    text = "\n".join(lines)
-    if len(text) > 4096:
-        chunks = _split_html(text)
-        await callback.message.edit_text(chunks[0], parse_mode="HTML")
-        for chunk in chunks[1:-1]:
-            await callback.message.answer(chunk, parse_mode="HTML")
-        await callback.message.answer(chunks[-1], parse_mode="HTML", reply_markup=b.as_markup())
-    else:
-        await callback.message.edit_text(text, parse_mode="HTML", reply_markup=b.as_markup())
 
 
 # ── Users ─────────────────────────────────────────────────────────────────────
