@@ -1,4 +1,5 @@
-﻿from datetime import date
+﻿import math
+from datetime import date
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
@@ -46,7 +47,7 @@ async def buy_stock(loc_id: str, body: TradeRequest, request: Request, user_id: 
         raise HTTPException(400, "qty must be >= 1")
 
     price, _ = get_stock_info(loc_id)
-    cost = price * body.qty
+    cost = math.ceil(price * body.qty * 1.05)  # 5% trading commission
     success = await game_buy_shares(user_id, loc_id, body.qty, cost)
 
     if success:
@@ -76,7 +77,7 @@ async def sell_stock(loc_id: str, body: TradeRequest, request: Request, user_id:
         raise HTTPException(400, "qty must be >= 1")
 
     price, _ = get_stock_info(loc_id)
-    gain = price * body.qty
+    gain = int(price * body.qty * 0.95)  # 5% trading commission
     success = await game_sell_shares(user_id, loc_id, body.qty, gain)
 
     player = await game_get_or_create_player(user_id)

@@ -1,10 +1,15 @@
 from fastapi import APIRouter, Depends, Request
 
 from api.deps import get_current_user
-from api.game_data import STOCK_CONFIG, get_stock_info, _get_today_events
+from api.game_data import STOCK_CONFIG, get_stock_info, _get_today_events, _get_market_window
 from services.db import game_get_location_progress
 
 router = APIRouter()
+
+
+@router.get("/api/market/window")
+async def get_window(request: Request, user_id: int = Depends(get_current_user)):
+    return _get_market_window() or {}
 
 
 @router.get("/api/market/events")

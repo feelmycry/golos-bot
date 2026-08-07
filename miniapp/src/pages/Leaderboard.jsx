@@ -1,6 +1,92 @@
 import { useState } from "react";
 import { useApi, apiFetch } from "../api";
 
+function GuildDailyChallenge() {
+  const { data, loading, refetch } = useApi("/api/guilds/daily");
+  const [answers, setAnswers] = useState([]);
+  const [result, setResult] = useState(null);
+  const [busy, setBusy] = useState(false);
+
+  if (loading) return <div style={{ textAlign: "center", paddingTop: 10 }}>⏳</div>;
+  if (!data) return null;
+
+  const questions = data.questions || [];
+
+  if (data.already_done || result) {
+    const r = result;
+    return (
+      <div className="card" style={{ marginBottom: 12 }}>
+        <div style={{ fontWeight: 700, marginBottom: 8 }}>🎯 Гильдейский вызов — выполнен</div>
+        {r && (
+          <div style={{ marginBottom: 8 }}>
+            <div style={{ color: "#4cd964", fontWeight: 600 }}>
+              {r.score}/{r.total} правильно · +{r.score * 30} XP, +{r.score * 20} ИР
+            </div>
+            {r.bonus_triggered && (
+              <div style={{ color: "#ffd60a", fontWeight: 600, marginTop: 4 }}>
+                🎉 Гильдия выполнила вызов! +100 ИР всем участникам!
+              </div>
+            )}
+          </div>
+        )}
+        <div style={{ fontSize: 13, color: "var(--hint)" }}>
+          Ответили: {(result?.answered_count ?? data.answered_count)}/{data.member_count} участников
+          {data.bonus_paid && " · Бонус выплачен ✅"}
+        </div>
+      </div>
+    );
+  }
+
+  async function submit() {
+    if (answers.length !== questions.length || busy) return;
+    setBusy(true);
+    try {
+      const res = await apiFetch("/api/guilds/daily/submit", {
+        method: "POST",
+        body: JSON.stringify({ answers }),
+      });
+      setResult(res);
+      refetch();
+    } catch (e) {
+      alert(e.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="card" style={{ marginBottom: 12 }}>
+      <div style={{ fontWeight: 700, marginBottom: 4 }}>🎯 Гильдейский вызов дня</div>
+      <div style={{ fontSize: 12, color: "var(--hint)", marginBottom: 12 }}>
+        {data.guild_emoji} {data.guild_name} · Ответили {data.answered_count}/{data.member_count}
+        {data.bonus_paid ? " · Бонус выплачен ✅" : ` · Бонус за ≥60% правильных: +${data.bonus_coins} ИР всем`}
+      </div>
+      {questions.map((q, qi) => (
+        <div key={q.id} style={{ marginBottom: 14 }}>
+          <div style={{ fontWeight: 600, fontSize: 14, marginBottom: 6 }}>{qi + 1}. {q.question}</div>
+          {q.options.map((opt, oi) => (
+            <button key={oi} onClick={() => {
+              const a = [...answers];
+              a[qi] = oi;
+              setAnswers(a);
+            }}
+              style={{ display: "block", width: "100%", textAlign: "left", padding: "8px 12px", marginBottom: 4,
+                background: answers[qi] === oi ? "var(--btn)" : "var(--secondary)",
+                color: answers[qi] === oi ? "var(--btn-text)" : "var(--text)",
+                border: "none", borderRadius: 8, cursor: "pointer", fontSize: 13 }}>
+              {opt}
+            </button>
+          ))}
+        </div>
+      ))}
+      <button className="btn" disabled={answers.length !== questions.length || answers.some(a => a === undefined) || busy}
+        onClick={submit} style={{ width: "100%" }}>
+        {busy ? "…" : "Ответить"}
+      </button>
+    </div>
+  );
+}
+
 const MEDALS = ["🥇", "🥈", "🥉"];
 
 const RANK_TABS = [
@@ -110,6 +196,15 @@ function GuildManagement() {
 
   const myGuild = myGuildData?.guild;
 
+  if (view === "daily") {
+    return (
+      <div>
+        <button onClick={() => setView("list")} style={{ background: "none", border: "none", color: "var(--btn)", fontSize: 16, cursor: "pointer", marginBottom: 12 }}>← Гильдии</button>
+        <GuildDailyChallenge />
+      </div>
+    );
+  }
+
   if (view === "create") {
     return (
       <div>
@@ -152,6 +247,11 @@ function GuildManagement() {
               Выйти
             </button>
           </div>
+          <button onClick={() => setView("daily")}
+            style={{ marginTop: 10, width: "100%", padding: "8px", borderRadius: 8, border: "none",
+              background: "rgba(255,214,10,0.15)", color: "#8a6400", fontWeight: 600, cursor: "pointer", fontSize: 13 }}>
+            🎯 Вызов дня
+          </button>
           {myGuildData?.members?.length > 0 && (
             <div style={{ marginTop: 10 }}>
               <div style={{ fontWeight: 600, fontSize: 13, marginBottom: 6 }}>Участники</div>

@@ -1,12 +1,35 @@
+import { useEffect, useState } from "react";
 import { useApi, DEBUG_TOKEN, DEBUG_BASE } from "../api";
 import XPBar from "../components/XPBar";
 import DailyTask from "../components/DailyTask";
+
+function fmtTime(seconds) {
+  if (!seconds || seconds <= 0) return "0:00";
+  const h = Math.floor(seconds / 3600);
+  const m = Math.floor((seconds % 3600) / 60);
+  const s = seconds % 60;
+  return h > 0
+    ? `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`
+    : `${m}:${String(s).padStart(2, "0")}`;
+}
+
+function CountdownTimer({ seconds }) {
+  const [remaining, setRemaining] = useState(seconds);
+  useEffect(() => {
+    setRemaining(seconds);
+    const id = setInterval(() => setRemaining((r) => Math.max(0, r - 1)), 1000);
+    return () => clearInterval(id);
+  }, [seconds]);
+  return <span>{fmtTime(remaining)}</span>;
+}
 
 export default function Dashboard() {
   const { data: me, loading: meLoading, error: meError, refetch: refetchMe } = useApi("/api/me");
   const { data: daily, loading: dailyLoading, refetch: refetchDaily } = useApi("/api/daily");
   const { data: events } = useApi("/api/market/events");
   const { data: openDuels } = useApi("/api/duel/open");
+  const { data: window_ } = useApi("/api/market/window");
+  const { data: income } = useApi("/api/map/income");
 
   if (meLoading || dailyLoading) return <div className="page" style={{ textAlign: "center", paddingTop: 40 }}>⏳</div>;
   if (!me) return (
@@ -19,6 +42,9 @@ export default function Dashboard() {
   );
 
   const streak = me?.streak_days || 0;
+  const hasWindow = window_ && window_.remaining_seconds > 0;
+  const totalIncome = income?.total_collectible || 0;
+  const capSeconds = income?.min_cap_seconds;
 
   return (
     <div className="page">
@@ -42,6 +68,39 @@ export default function Dashboard() {
         <div className="card" style={{ marginBottom: 12 }}>
           <span>{me.guild.emoji} <b>{me.guild.name}</b></span>
           <span style={{ float: "right", color: "var(--hint)", fontSize: 13 }}>Рейтинг #{me.rank}</span>
+        </div>
+      )}
+
+      {/* Market window banner */}
+      {hasWindow && (
+        <div className="card" style={{ marginBottom: 12, borderLeft: "3px solid #4cd964", background: "rgba(76,217,100,0.06)" }}>
+          <div style={{ fontWeight: 700, marginBottom: 4 }}>📈 Рыночное окно</div>
+          <div style={{ fontSize: 13 }}>
+            <b>{window_.name}</b> ({window_.ticker}) — лучший момент для торговли!
+          </div>
+          <div style={{ fontSize: 12, color: "var(--hint)", marginTop: 4 }}>
+            Закроется через <CountdownTimer seconds={window_.remaining_seconds} /> → Рынок
+          </div>
+        </div>
+      )}
+
+      {/* Income cap alert */}
+      {totalIncome > 0 && (
+        <div className="card" style={{ marginBottom: 12, borderLeft: capSeconds === 0 ? "3px solid #ff3b30" : "3px solid #ff9500" }}>
+          <div style={{ fontWeight: 600, marginBottom: 4 }}>
+            {capSeconds === 0 ? "⏹ Доход остановлен!" : "💰 Пассивный доход"}
+          </div>
+          <div style={{ fontSize: 13 }}>
+            {totalIncome.toLocaleString()} ИР ожидают сбора → Карта
+          </div>
+          {capSeconds > 0 && (
+            <div style={{ fontSize: 12, color: "#ff9500", marginTop: 4 }}>
+              Накопление остановится через <CountdownTimer seconds={capSeconds} />
+            </div>
+          )}
+          {capSeconds === 0 && (
+            <div style={{ fontSize: 12, color: "#ff3b30", marginTop: 4 }}>Соберите доход — новое не копится!</div>
+          )}
         </div>
       )}
 

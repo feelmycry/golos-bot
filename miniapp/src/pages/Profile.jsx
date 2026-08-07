@@ -22,16 +22,21 @@ function Shop() {
 
   return (
     <div>
-      <div style={{ display: "flex", gap: 16, marginBottom: 12 }}>
-        <div style={{ flex: 1, background: "var(--secondary)", borderRadius: 10, padding: "8px 12px", textAlign: "center" }}>
-          <div style={{ fontSize: 20 }}>💡</div>
-          <div style={{ fontSize: 12, color: "var(--hint)" }}>Подсказки</div>
+      <div style={{ display: "flex", gap: 8, marginBottom: 12 }}>
+        <div style={{ flex: 1, background: "var(--secondary)", borderRadius: 10, padding: "8px 8px", textAlign: "center" }}>
+          <div style={{ fontSize: 18 }}>💡</div>
+          <div style={{ fontSize: 11, color: "var(--hint)" }}>Подсказки</div>
           <div style={{ fontWeight: 700 }}>{data?.hint_charges || 0}</div>
         </div>
-        <div style={{ flex: 1, background: "var(--secondary)", borderRadius: 10, padding: "8px 12px", textAlign: "center" }}>
-          <div style={{ fontSize: 20 }}>⚡</div>
-          <div style={{ fontSize: 12, color: "var(--hint)" }}>XP Бусты</div>
+        <div style={{ flex: 1, background: "var(--secondary)", borderRadius: 10, padding: "8px 8px", textAlign: "center" }}>
+          <div style={{ fontSize: 18 }}>⚡</div>
+          <div style={{ fontSize: 11, color: "var(--hint)" }}>XP Бусты</div>
           <div style={{ fontWeight: 700 }}>{data?.xp_boost_charges || 0}</div>
+        </div>
+        <div style={{ flex: 1, background: "var(--secondary)", borderRadius: 10, padding: "8px 8px", textAlign: "center" }}>
+          <div style={{ fontSize: 18 }}>🔋</div>
+          <div style={{ fontSize: 11, color: "var(--hint)" }}>Энергия</div>
+          <div style={{ fontWeight: 700 }}>{data?.energy ?? "…"}/{data?.max_energy ?? 10}</div>
         </div>
       </div>
       {msg && <div style={{ textAlign: "center", color: msg === "Куплено!" ? "#4cd964" : "red", fontSize: 13, marginBottom: 8 }}>{msg}</div>}

@@ -1,7 +1,12 @@
+import hashlib
+import json
+import random
+from datetime import date
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
 from api.deps import get_current_user
+from api.game_data import LOCATIONS, WORLD_LOCATIONS
 from services.db import (
     game_create_guild,
     game_join_guild,
@@ -9,9 +14,22 @@ from services.db import (
     game_get_my_guild,
     game_get_guild_members,
     game_get_guild_leaderboard,
+    game_get_guild_daily,
+    game_guild_daily_user_done,
+    game_submit_guild_daily,
+    game_get_guild_daily_status,
+    game_update_player,
 )
 
 router = APIRouter()
+
+
+def _guild_daily_questions(guild_id: int) -> list[dict]:
+    seed = f"guild_daily:{guild_id}:{date.today().isoformat()}"
+    h = int(hashlib.sha256(seed.encode()).hexdigest()[:8], 16)
+    rng = random.Random(h)
+    pool = [q for loc in {**LOCATIONS, **WORLD_LOCATIONS}.values() for q in loc.get("quests", [])]
+    return rng.sample(pool, min(3, len(pool)))
 
 GUILD_EMOJIS = ["🏰", "🦁", "🐉", "⚔️", "🛡️", "🌟", "🔥", "💎", "🦅", "🌊"]
 
@@ -78,3 +96,66 @@ async def join_guild(body: JoinGuildRequest, request: Request, user_id: int = De
 async def leave_guild(request: Request, user_id: int = Depends(get_current_user)):
     await game_leave_guild(user_id)
     return {"success": True}
+
+
+@router.get("/api/guilds/daily")
+async def get_guild_daily(request: Request, user_id: int = Depends(get_current_user)):
+    guild = await game_get_my_guild(user_id)
+    if not guild:
+        raise HTTPException(400, "Вы не в гильдии")
+    guild_id = guild["id"]
+    questions_raw = _guild_daily_questions(guild_id)
+    questions_json = json.dumps(
+        [{"id": q["id"], "question": q["question"], "options": q["options"], "correct": q["correct"]} for q in questions_raw],
+        ensure_ascii=False,
+    )
+    await game_get_guild_daily(guild_id, questions_json)
+    already_done = await game_guild_daily_user_done(guild_id, user_id)
+    status = await game_get_guild_daily_status(guild_id)
+    return {
+        "guild_id": guild_id,
+        "guild_name": guild["name"],
+        "guild_emoji": guild["emoji"],
+        "questions": [{"id": q["id"], "question": q["question"], "options": q["options"]} for q in questions_raw],
+        "already_done": already_done,
+        "answered_count": status["answered_count"],
+        "member_count": status["member_count"],
+        "bonus_paid": status["bonus_paid"],
+        "bonus_coins": 100,
+    }
+
+
+class GuildDailySubmitRequest(BaseModel):
+    answers: list[int]
+
+
+@router.post("/api/guilds/daily/submit")
+async def submit_guild_daily(body: GuildDailySubmitRequest, request: Request, user_id: int = Depends(get_current_user)):
+    guild = await game_get_my_guild(user_id)
+    if not guild:
+        raise HTTPException(400, "Вы не в гильдии")
+    guild_id = guild["id"]
+    questions_raw = _guild_daily_questions(guild_id)
+    if len(body.answers) != len(questions_raw):
+        raise HTTPException(400, "Неверное количество ответов")
+    already_done = await game_guild_daily_user_done(guild_id, user_id)
+    if already_done:
+        raise HTTPException(400, "Вы уже ответили сегодня")
+    score = sum(1 for i, q in enumerate(questions_raw) if body.answers[i] == q["correct"])
+    results = [
+        {"correct": body.answers[i] == questions_raw[i]["correct"], "correct_idx": questions_raw[i]["correct"]}
+        for i in range(len(questions_raw))
+    ]
+    result = await game_submit_guild_daily(guild_id, user_id, score)
+    if score > 0:
+        await game_update_player(user_id, xp=score * 30, coins=score * 20)
+    status = await game_get_guild_daily_status(guild_id)
+    return {
+        "score": score,
+        "total": len(questions_raw),
+        "results": results,
+        "bonus_triggered": result["bonus_triggered"],
+        "answered_count": status["answered_count"],
+        "member_count": status["member_count"],
+        "bonus_paid": status["bonus_paid"],
+    }

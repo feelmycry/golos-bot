@@ -7,6 +7,7 @@ from api.game_data import (
     LOCATIONS, WORLD_LOCATIONS, FUTURE_LOCATIONS, DAILY_TASKS,
     ACHIEVEMENTS, parse_level, streak_multiplier,
 )
+from config import ADMIN_IDS
 from services.db import (
     game_get_or_create_player,
     game_get_location_progress,
@@ -19,6 +20,9 @@ from services.db import (
     game_add_weekly_xp,
     game_update_player,
     game_collect_income,
+    game_apply_legendary_penalty,
+    game_get_energy,
+    game_use_energy,
 )
 
 router = APIRouter()
@@ -39,6 +43,9 @@ def _rep_rank(loc: dict, reputation: int) -> str:
     return rank
 
 
+MAX_INCOME_HOURS = 4
+
+
 def _collect_amount(loc: dict, loc_progress: dict, loc_id: str) -> int:
     p = loc_progress.get(loc_id, {})
     shares = p.get("shares", 0)
@@ -46,10 +53,25 @@ def _collect_amount(loc: dict, loc_progress: dict, loc_id: str) -> int:
         return 0
     last = p.get("last_collected")
     if not last:
-        return loc["income_per_hour"] * shares
+        return int(loc["income_per_hour"] * shares * MAX_INCOME_HOURS)
     dt = datetime.fromisoformat(last).replace(tzinfo=timezone.utc)
-    hours = max(0, (datetime.now(timezone.utc) - dt).total_seconds() / 3600)
+    hours = min(MAX_INCOME_HOURS, max(0, (datetime.now(timezone.utc) - dt).total_seconds() / 3600))
     return int(loc["income_per_hour"] * shares * hours)
+
+
+def _cap_seconds(loc_progress: dict, loc_id: str) -> int | None:
+    """Seconds until income stops accumulating. None=no shares. 0=already capped."""
+    p = loc_progress.get(loc_id, {})
+    if not p.get("shares"):
+        return None
+    last = p.get("last_collected")
+    if not last:
+        return 0
+    dt = datetime.fromisoformat(last).replace(tzinfo=timezone.utc)
+    elapsed = (datetime.now(timezone.utc) - dt).total_seconds() / 3600
+    if elapsed >= MAX_INCOME_HOURS:
+        return 0
+    return int((MAX_INCOME_HOURS - elapsed) * 3600)
 
 
 @router.get("/api/map")
@@ -81,6 +103,7 @@ async def get_map(request: Request, user_id: int = Depends(get_current_user)):
             "income_per_hour": loc.get("income_per_hour", 0),
             "can_collect": amount > 0,
             "collect_amount": amount,
+            "time_until_cap_seconds": _cap_seconds(loc_progress, loc_id),
         })
 
     for fl in FUTURE_LOCATIONS:
@@ -148,6 +171,12 @@ async def answer_quest(
         return {"correct": None, "xp_earned": 0, "coins_earned": 0, "rep_earned": 0,
                 "explanation": quest["explanation"], "new_achievements": [], "already_done": True}
 
+    # Energy check (admins bypass)
+    if user_id not in ADMIN_IDS:
+        energy_ok = await game_use_energy(user_id)
+        if not energy_ok:
+            raise HTTPException(status_code=429, detail="Энергия закончилась! Восстанавливается +2 каждые 2 часа. Купите заряд в Магазине.")
+
     is_correct = body.answer_idx == quest["correct"]
     today_str = date.today().isoformat()
     week = _week_start()
@@ -173,8 +202,9 @@ async def answer_quest(
     else:
         rep_earned = 0
         if body.legendary:
-            from services.db import game_apply_legendary_penalty
             await game_apply_legendary_penalty(user_id, 50, 0)
+        else:
+            await game_apply_legendary_penalty(user_id, 0, 15)  # -15 ИР for wrong answer
 
     # Check achievements
     updated_player = await game_get_or_create_player(user_id)
@@ -216,6 +246,7 @@ async def answer_quest(
         "xp_earned": xp_earned,
         "coins_earned": coins_earned,
         "rep_earned": rep_earned,
+        "ir_penalty": 15 if not is_correct and not body.legendary else 0,
         "explanation": quest["explanation"],
         "new_achievements": new_achievements,
         "already_done": False,
@@ -242,3 +273,22 @@ async def collect_income(loc_id: str, request: Request, user_id: int = Depends(g
             await game_update_daily_task(user_id, today_str, tid, amount, task["target"])
 
     return {"collected": amount, "message": ""}
+
+
+@router.get("/api/map/energy")
+async def get_quest_energy(request: Request, user_id: int = Depends(get_current_user)):
+    return await game_get_energy(user_id)
+
+
+@router.get("/api/map/income")
+async def get_income_summary(request: Request, user_id: int = Depends(get_current_user)):
+    loc_progress = await game_get_location_progress(user_id)
+    all_locs = {**LOCATIONS, **WORLD_LOCATIONS}
+    total = 0
+    min_cap = None
+    for loc_id, loc in all_locs.items():
+        total += _collect_amount(loc, loc_progress, loc_id)
+        cap = _cap_seconds(loc_progress, loc_id)
+        if cap is not None and cap > 0:
+            min_cap = cap if min_cap is None else min(min_cap, cap)
+    return {"total_collectible": total, "min_cap_seconds": min_cap}

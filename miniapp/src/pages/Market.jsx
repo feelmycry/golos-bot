@@ -10,6 +10,7 @@ const TABS = [
 function Exchange() {
   const { data: stocks, loading, refetch } = useApi("/api/stocks");
   const { data: me, refetch: refetchMe } = useApi("/api/me");
+  const { data: window_ } = useApi("/api/market/window");
   const [selected, setSelected] = useState(null);
   const [qty, setQty] = useState(1);
   const [busy, setBusy] = useState(false);
@@ -54,7 +55,8 @@ function Exchange() {
           <input type="number" min="1" value={qty} onChange={(e) => setQty(e.target.value)}
             style={{ width: "100%", padding: "10px", border: "1px solid rgba(0,0,0,0.15)", borderRadius: 8, fontSize: 16, background: "var(--bg)", color: "var(--text)", marginBottom: 10 }} />
           <div style={{ fontSize: 13, color: "var(--hint)", marginBottom: 10 }}>
-            Сумма: {stock.price * Number(qty)} ИР · Баланс: {me?.coins?.toLocaleString()} ИР
+            Купить: {Math.ceil(stock.price * Number(qty) * 1.05)} ИР · Продать: {Math.floor(stock.price * Number(qty) * 0.95)} ИР<br/>
+            <span style={{ fontSize: 11 }}>Комиссия 5% · Баланс: {me?.coins?.toLocaleString()} ИР</span>
           </div>
           <div style={{ display: "flex", gap: 8 }}>
             <button className="btn" disabled={busy} onClick={() => trade("buy")}>Купить</button>
@@ -66,12 +68,21 @@ function Exchange() {
     );
   }
 
+  const hasWindow = window_ && window_.remaining_seconds > 0;
+
   return (
     <div>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
         <div style={{ fontWeight: 700, fontSize: 16 }}>Торговый зал</div>
         <div style={{ color: "var(--hint)", fontSize: 13 }}>💰 {me?.coins?.toLocaleString()} ИР</div>
       </div>
+      <div style={{ fontSize: 11, color: "var(--hint)", marginBottom: 10 }}>Комиссия 5% при каждой сделке</div>
+      {hasWindow && (
+        <div style={{ marginBottom: 10, padding: "8px 12px", background: "rgba(76,217,100,0.1)", borderRadius: 8,
+          borderLeft: "3px solid #4cd964", fontSize: 13 }}>
+          📈 <b>{window_.name}</b> ({window_.ticker}) сейчас горячий!
+        </div>
+      )}
       {stocks?.map((s) => (
         <div key={s.id} className="card" onClick={() => { setSelected(s); setQty(1); setMsg(""); }}
           style={{ cursor: "pointer", display: "flex", justifyContent: "space-between", alignItems: "center" }}>

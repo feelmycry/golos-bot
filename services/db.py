@@ -2,7 +2,7 @@ import asyncio
 import json
 import re
 import aiosqlite
-from datetime import datetime, date
+from datetime import datetime, date, timezone, timedelta
 from config import DB_PATH
 
 # Per-resource locks to prevent race conditions in concurrent answer handling
@@ -272,6 +272,33 @@ async def init_db() -> None:
                 xp       INTEGER DEFAULT 0,
                 coins    INTEGER DEFAULT 0,
                 PRIMARY KEY (user_id, date)
+            )
+        """)
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS game_quest_energy (
+                user_id     INTEGER PRIMARY KEY,
+                energy      INTEGER DEFAULT 10,
+                last_refill TEXT    DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS game_guild_daily (
+                guild_id       INTEGER NOT NULL,
+                date           TEXT    NOT NULL,
+                questions_json TEXT    NOT NULL,
+                answered_count INTEGER DEFAULT 0,
+                correct_count  INTEGER DEFAULT 0,
+                bonus_paid     INTEGER DEFAULT 0,
+                PRIMARY KEY (guild_id, date)
+            )
+        """)
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS game_guild_daily_log (
+                guild_id INTEGER NOT NULL,
+                user_id  INTEGER NOT NULL,
+                date     TEXT    NOT NULL,
+                score    INTEGER DEFAULT 0,
+                PRIMARY KEY (guild_id, user_id, date)
             )
         """)
         for col in (
@@ -1593,12 +1620,219 @@ async def game_get_open_duels(user_id: int, limit: int = 10) -> list[dict]:
                JOIN users u ON u.telegram_id = d.challenger_id
                WHERE d.status = 'pending'
                  AND d.challenger_id != ?
-                 AND datetime(d.created_at) > datetime('now', '-24 hours')
+                 AND datetime(d.created_at) > datetime('now', '-12 hours')
                ORDER BY d.created_at DESC
                LIMIT ?""",
             (user_id, limit),
         )
         return [dict(r) for r in await cur.fetchall()]
+
+
+# ── Quest Energy ──────────────────────────────────────────────────────────────
+
+_MAX_ENERGY = 10
+_REGEN_PER_TICK = 2
+_REGEN_INTERVAL = 7200  # seconds (2 hours)
+
+
+def _apply_regen(energy: int, last_refill: str) -> tuple[int, str]:
+    last = datetime.fromisoformat(last_refill)
+    if last.tzinfo is None:
+        last = last.replace(tzinfo=timezone.utc)
+    now = datetime.now(timezone.utc)
+    elapsed = (now - last).total_seconds()
+    ticks = int(elapsed / _REGEN_INTERVAL)
+    if ticks > 0 and energy < _MAX_ENERGY:
+        regen = min(_MAX_ENERGY - energy, ticks * _REGEN_PER_TICK)
+        energy = min(_MAX_ENERGY, energy + regen)
+        last = last + timedelta(seconds=ticks * _REGEN_INTERVAL)
+    return energy, last.isoformat()
+
+
+async def game_get_energy(user_id: int) -> dict:
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        await db.execute("INSERT OR IGNORE INTO game_quest_energy (user_id) VALUES (?)", (user_id,))
+        cur = await db.execute(
+            "SELECT energy, last_refill FROM game_quest_energy WHERE user_id = ?", (user_id,)
+        )
+        row = await cur.fetchone()
+        energy, new_refill = _apply_regen(row["energy"], row["last_refill"])
+        if energy != row["energy"] or new_refill != row["last_refill"]:
+            await db.execute(
+                "UPDATE game_quest_energy SET energy = ?, last_refill = ? WHERE user_id = ?",
+                (energy, new_refill, user_id),
+            )
+        await db.commit()
+        if energy < _MAX_ENERGY:
+            last = datetime.fromisoformat(new_refill)
+            if last.tzinfo is None:
+                last = last.replace(tzinfo=timezone.utc)
+            elapsed_since = (datetime.now(timezone.utc) - last).total_seconds()
+            next_refill_seconds = max(0, int(_REGEN_INTERVAL - elapsed_since))
+        else:
+            next_refill_seconds = None
+        return {"energy": energy, "max_energy": _MAX_ENERGY, "next_refill_seconds": next_refill_seconds}
+
+
+async def game_use_energy(user_id: int) -> bool:
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        await db.execute("INSERT OR IGNORE INTO game_quest_energy (user_id) VALUES (?)", (user_id,))
+        cur = await db.execute(
+            "SELECT energy, last_refill FROM game_quest_energy WHERE user_id = ?", (user_id,)
+        )
+        row = await cur.fetchone()
+        energy, new_refill = _apply_regen(row["energy"], row["last_refill"])
+        if energy <= 0:
+            if energy != row["energy"] or new_refill != row["last_refill"]:
+                await db.execute(
+                    "UPDATE game_quest_energy SET energy = ?, last_refill = ? WHERE user_id = ?",
+                    (energy, new_refill, user_id),
+                )
+                await db.commit()
+            return False
+        energy -= 1
+        await db.execute(
+            "UPDATE game_quest_energy SET energy = ?, last_refill = ? WHERE user_id = ?",
+            (energy, new_refill, user_id),
+        )
+        await db.commit()
+        return True
+
+
+async def game_add_energy(user_id: int, amount: int) -> int:
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        await db.execute("INSERT OR IGNORE INTO game_quest_energy (user_id) VALUES (?)", (user_id,))
+        cur = await db.execute(
+            "SELECT energy, last_refill FROM game_quest_energy WHERE user_id = ?", (user_id,)
+        )
+        row = await cur.fetchone()
+        energy, new_refill = _apply_regen(row["energy"], row["last_refill"])
+        energy = min(_MAX_ENERGY, energy + amount)
+        await db.execute(
+            "UPDATE game_quest_energy SET energy = ?, last_refill = ? WHERE user_id = ?",
+            (energy, new_refill, user_id),
+        )
+        await db.commit()
+        return energy
+
+
+# ── Guild Daily Challenge ──────────────────────────────────────────────────────
+
+_GUILD_DAILY_BONUS = 100
+_GUILD_MIN_PARTICIPATION = 0.6
+_GUILD_DAILY_QUESTIONS = 3
+_GUILD_MIN_SCORE_RATIO = 0.6
+
+
+async def game_get_guild_daily(guild_id: int, questions_json: str) -> dict:
+    today = date.today().isoformat()
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(
+            "SELECT * FROM game_guild_daily WHERE guild_id = ? AND date = ?", (guild_id, today)
+        )
+        row = await cur.fetchone()
+        if row:
+            return dict(row)
+        await db.execute(
+            "INSERT INTO game_guild_daily (guild_id, date, questions_json) VALUES (?, ?, ?)",
+            (guild_id, today, questions_json),
+        )
+        await db.commit()
+        cur = await db.execute(
+            "SELECT * FROM game_guild_daily WHERE guild_id = ? AND date = ?", (guild_id, today)
+        )
+        return dict(await cur.fetchone())
+
+
+async def game_guild_daily_user_done(guild_id: int, user_id: int) -> bool:
+    today = date.today().isoformat()
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute(
+            "SELECT 1 FROM game_guild_daily_log WHERE guild_id = ? AND user_id = ? AND date = ?",
+            (guild_id, user_id, today),
+        )
+        return bool(await cur.fetchone())
+
+
+async def game_submit_guild_daily(guild_id: int, user_id: int, score: int) -> dict:
+    today = date.today().isoformat()
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(
+            "SELECT 1 FROM game_guild_daily_log WHERE guild_id = ? AND user_id = ? AND date = ?",
+            (guild_id, user_id, today),
+        )
+        if await cur.fetchone():
+            return {"already_done": True, "bonus_triggered": False}
+        await db.execute(
+            "INSERT INTO game_guild_daily_log (guild_id, user_id, date, score) VALUES (?, ?, ?, ?)",
+            (guild_id, user_id, today, score),
+        )
+        await db.execute(
+            """UPDATE game_guild_daily
+               SET answered_count = answered_count + 1,
+                   correct_count  = correct_count  + ?
+               WHERE guild_id = ? AND date = ?""",
+            (score, guild_id, today),
+        )
+        await db.commit()
+        cur = await db.execute(
+            "SELECT answered_count, correct_count, bonus_paid FROM game_guild_daily WHERE guild_id = ? AND date = ?",
+            (guild_id, today),
+        )
+        daily = dict(await cur.fetchone())
+        cur = await db.execute(
+            "SELECT COUNT(*) FROM game_guild_members WHERE guild_id = ?", (guild_id,)
+        )
+        member_count = (await cur.fetchone())[0]
+        bonus_triggered = False
+        needed = max(1, int(member_count * _GUILD_MIN_PARTICIPATION + 0.999))
+        min_correct = int(daily["answered_count"] * _GUILD_DAILY_QUESTIONS * _GUILD_MIN_SCORE_RATIO)
+        if (not daily["bonus_paid"] and member_count > 0 and
+                daily["answered_count"] >= needed and
+                daily["correct_count"] >= min_correct):
+            cur = await db.execute(
+                "SELECT user_id FROM game_guild_members WHERE guild_id = ?", (guild_id,)
+            )
+            for r in await cur.fetchall():
+                await db.execute(
+                    "UPDATE game_players SET coins = coins + ? WHERE user_id = ?",
+                    (_GUILD_DAILY_BONUS, r[0]),
+                )
+            await db.execute(
+                "UPDATE game_guild_daily SET bonus_paid = 1 WHERE guild_id = ? AND date = ?",
+                (guild_id, today),
+            )
+            await db.commit()
+            bonus_triggered = True
+        return {"already_done": False, "bonus_triggered": bonus_triggered}
+
+
+async def game_get_guild_daily_status(guild_id: int) -> dict:
+    today = date.today().isoformat()
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(
+            "SELECT * FROM game_guild_daily WHERE guild_id = ? AND date = ?", (guild_id, today)
+        )
+        row = await cur.fetchone()
+        if not row:
+            return {"exists": False, "answered_count": 0, "correct_count": 0, "bonus_paid": False, "member_count": 0}
+        cur = await db.execute(
+            "SELECT COUNT(*) FROM game_guild_members WHERE guild_id = ?", (guild_id,)
+        )
+        member_count = (await cur.fetchone())[0]
+        return {
+            "exists": True,
+            "answered_count": row["answered_count"],
+            "correct_count": row["correct_count"],
+            "bonus_paid": bool(row["bonus_paid"]),
+            "member_count": member_count,
+        }
 
 
 async def get_teacher_files(user_id: int | None = None, limit: int = 30) -> list[dict]:

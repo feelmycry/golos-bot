@@ -4,6 +4,7 @@ import QuestCard from "../components/QuestCard";
 
 export default function Map() {
   const { data: locations, loading, refetch } = useApi("/api/map");
+  const { data: energyData, refetch: refetchEnergy } = useApi("/api/map/energy");
   const [selectedLoc, setSelectedLoc] = useState(null);
   const [locDetail, setLocDetail] = useState(null);
   const [selectedQuest, setSelectedQuest] = useState(null);
@@ -35,15 +36,22 @@ export default function Map() {
 
   // Quest view
   if (selectedQuest && selectedLoc) {
+    const energy = energyData?.energy ?? "?";
+    const maxEnergy = energyData?.max_energy ?? 10;
     return (
       <div className="page">
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
           <button onClick={() => setSelectedQuest(null)} style={{ background: "none", border: "none", color: "var(--btn)", fontSize: 16, cursor: "pointer" }}>← {selectedLoc.name}</button>
-          <button onClick={() => setLegendary(!legendary)}
-            style={{ padding: "4px 12px", borderRadius: 8, border: "none", cursor: "pointer", fontSize: 13, fontWeight: 600,
-              background: legendary ? "#ffd60a" : "var(--secondary)", color: legendary ? "#000" : "var(--hint)" }}>
-            {legendary ? "⚡ Легенда" : "Легенда"}
-          </button>
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <span style={{ fontSize: 12, color: energy < 3 ? "#ff3b30" : "var(--hint)", background: "var(--secondary)", borderRadius: 6, padding: "3px 8px" }}>
+              ⚡ {energy}/{maxEnergy}
+            </span>
+            <button onClick={() => setLegendary(!legendary)}
+              style={{ padding: "4px 12px", borderRadius: 8, border: "none", cursor: "pointer", fontSize: 13, fontWeight: 600,
+                background: legendary ? "#ffd60a" : "var(--secondary)", color: legendary ? "#000" : "var(--hint)" }}>
+              {legendary ? "⚡ Легенда" : "Легенда"}
+            </button>
+          </div>
         </div>
         {legendary && (
           <div style={{ marginBottom: 10, padding: "8px 12px", background: "rgba(255,214,10,0.15)", borderRadius: 8, fontSize: 12, color: "#8a6400" }}>
@@ -52,6 +60,7 @@ export default function Map() {
         )}
         <div style={{ fontWeight: 700, marginBottom: 10 }}>{selectedQuest.title}</div>
         <QuestCard quest={selectedQuest} locId={selectedLoc.id} legendary={legendary}
+          onEnergyChange={refetchEnergy}
           onDone={() => { setSelectedQuest(null); openLocation(selectedLoc); }} />
       </div>
     );
