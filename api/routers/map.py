@@ -127,6 +127,7 @@ async def get_location(loc_id: str, request: Request, user_id: int = Depends(get
 
 class AnswerRequest(BaseModel):
     answer_idx: int
+    legendary: bool = False
 
 
 @router.post("/api/map/{loc_id}/quests/{quest_id}/answer")
@@ -158,7 +159,8 @@ async def answer_quest(
     if is_correct:
         streak = await game_update_streak(user_id)
         mult = streak_multiplier(streak)
-        xp_earned = int(quest["xp"] * mult)
+        xp_base = int(quest["xp"] * mult)
+        xp_earned = int(xp_base * 2) if body.legendary else xp_base
         coins_earned = quest["coins"]
         rep_earned = quest["rep"]
         await game_save_quest_result(user_id, quest_id, loc_id, xp_earned, coins_earned, rep_earned)
@@ -169,7 +171,10 @@ async def answer_quest(
             if task["type"] == "correct_answers":
                 await game_update_daily_task(user_id, today_str, tid, 1, task["target"])
     else:
-        rep_earned = 0  # wrong answers don't earn rep in Mini App (no permanent side effects)
+        rep_earned = 0
+        if body.legendary:
+            from services.db import game_apply_legendary_penalty
+            await game_apply_legendary_penalty(user_id, 50, 0)
 
     # Check achievements
     updated_player = await game_get_or_create_player(user_id)
@@ -214,6 +219,7 @@ async def answer_quest(
         "explanation": quest["explanation"],
         "new_achievements": new_achievements,
         "already_done": False,
+        "legendary": body.legendary,
     }
 
 

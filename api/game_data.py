@@ -6,11 +6,14 @@ from handlers.game import (
     ACHIEVEMENTS,
     DAILY_TASKS,
     FUTURE_LOCATIONS,
+    MARKET_EVENTS,
+    SALES_SCENARIOS,
     parse_level,
     xp_for_level,
     streak_multiplier,
     _stock_price,
     _stock_info as get_stock_info,
+    _get_today_events,
 )
 
 STATUS_TITLES = {

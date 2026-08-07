@@ -5,6 +5,8 @@ import DailyTask from "../components/DailyTask";
 export default function Dashboard() {
   const { data: me, loading: meLoading, error: meError, refetch: refetchMe } = useApi("/api/me");
   const { data: daily, loading: dailyLoading, refetch: refetchDaily } = useApi("/api/daily");
+  const { data: events } = useApi("/api/market/events");
+  const { data: openDuels } = useApi("/api/duel/open");
 
   if (meLoading || dailyLoading) return <div className="page" style={{ textAlign: "center", paddingTop: 40 }}>⏳</div>;
   if (!me) return (
@@ -40,6 +42,27 @@ export default function Dashboard() {
         <div className="card" style={{ marginBottom: 12 }}>
           <span>{me.guild.emoji} <b>{me.guild.name}</b></span>
           <span style={{ float: "right", color: "var(--hint)", fontSize: 13 }}>Рейтинг #{me.rank}</span>
+        </div>
+      )}
+
+      {/* Pending duel alert */}
+      {openDuels && openDuels.length > 0 && (
+        <div className="card" style={{ marginBottom: 12, borderLeft: "3px solid #ff9500" }}>
+          <div style={{ fontWeight: 600, marginBottom: 4 }}>⚔️ Открытые дуэли</div>
+          <div style={{ fontSize: 13, color: "var(--hint)" }}>{openDuels.length} игрок{openDuels.length > 1 ? "а" : ""} ждёт соперника → Арена</div>
+        </div>
+      )}
+
+      {/* Market events */}
+      {events && events.length > 0 && (
+        <div className="card" style={{ marginBottom: 12 }}>
+          <div style={{ fontWeight: 600, marginBottom: 8 }}>📰 Новости рынка</div>
+          {events.map((ev) => (
+            <div key={ev.id} style={{ display: "flex", alignItems: "flex-start", gap: 8, marginBottom: 6 }}>
+              <span style={{ fontSize: 18 }}>{ev.emoji}</span>
+              <div style={{ fontSize: 13, color: "var(--text)" }}>{ev.text}</div>
+            </div>
+          ))}
         </div>
       )}
 

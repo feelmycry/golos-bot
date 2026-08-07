@@ -8,6 +8,7 @@ export default function Map() {
   const [locDetail, setLocDetail] = useState(null);
   const [selectedQuest, setSelectedQuest] = useState(null);
   const [collecting, setCollecting] = useState(false);
+  const [legendary, setLegendary] = useState(false);
 
   async function openLocation(loc) {
     if (!loc.unlocked || !loc.id) return;
@@ -36,9 +37,22 @@ export default function Map() {
   if (selectedQuest && selectedLoc) {
     return (
       <div className="page">
-        <button onClick={() => setSelectedQuest(null)} style={{ background: "none", border: "none", color: "var(--btn)", fontSize: 16, cursor: "pointer", marginBottom: 10 }}>← {selectedLoc.name}</button>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
+          <button onClick={() => setSelectedQuest(null)} style={{ background: "none", border: "none", color: "var(--btn)", fontSize: 16, cursor: "pointer" }}>← {selectedLoc.name}</button>
+          <button onClick={() => setLegendary(!legendary)}
+            style={{ padding: "4px 12px", borderRadius: 8, border: "none", cursor: "pointer", fontSize: 13, fontWeight: 600,
+              background: legendary ? "#ffd60a" : "var(--secondary)", color: legendary ? "#000" : "var(--hint)" }}>
+            {legendary ? "⚡ Легенда" : "Легенда"}
+          </button>
+        </div>
+        {legendary && (
+          <div style={{ marginBottom: 10, padding: "8px 12px", background: "rgba(255,214,10,0.15)", borderRadius: 8, fontSize: 12, color: "#8a6400" }}>
+            ⚡ Легендарный режим: XP ×2, но за ошибку −50 XP
+          </div>
+        )}
         <div style={{ fontWeight: 700, marginBottom: 10 }}>{selectedQuest.title}</div>
-        <QuestCard quest={selectedQuest} locId={selectedLoc.id} onDone={() => { setSelectedQuest(null); openLocation(selectedLoc); }} />
+        <QuestCard quest={selectedQuest} locId={selectedLoc.id} legendary={legendary}
+          onDone={() => { setSelectedQuest(null); openLocation(selectedLoc); }} />
       </div>
     );
   }
@@ -59,15 +73,22 @@ export default function Map() {
             </button>
           )}
         </div>
-        <div style={{ fontWeight: 600, marginBottom: 8 }}>Квесты ({selectedLoc.quests_done}/{selectedLoc.quests_total})</div>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+          <div style={{ fontWeight: 600 }}>Квесты ({selectedLoc.quests_done}/{selectedLoc.quests_total})</div>
+          <button onClick={() => setLegendary(!legendary)}
+            style={{ padding: "4px 12px", borderRadius: 8, border: "none", cursor: "pointer", fontSize: 12, fontWeight: 600,
+              background: legendary ? "#ffd60a" : "var(--secondary)", color: legendary ? "#000" : "var(--hint)" }}>
+            {legendary ? "⚡ Легенда ON" : "Легенда OFF"}
+          </button>
+        </div>
         {locDetail.quests?.map((q) => (
           <div key={q.id} className="card" onClick={() => !q.completed && setSelectedQuest(q)}
             style={{ cursor: q.completed ? "default" : "pointer", opacity: q.completed ? 0.6 : 1, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
             <div>
               <div style={{ fontWeight: 600 }}>{q.title}</div>
-              <div style={{ fontSize: 12, color: "var(--hint)" }}>+{q.xp} XP · +{q.coins} ИР</div>
+              <div style={{ fontSize: 12, color: "var(--hint)" }}>+{legendary && !q.completed ? q.xp * 2 : q.xp} XP · +{q.coins} ИР</div>
             </div>
-            {q.completed ? <span style={{ color: "#4cd964" }}>✅</span> : <span style={{ color: "var(--btn)" }}>▶</span>}
+            {q.completed ? <span style={{ color: "#4cd964" }}>✅</span> : <span style={{ color: legendary ? "#ffd60a" : "var(--btn)" }}>▶</span>}
           </div>
         ))}
       </div>

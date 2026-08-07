@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { apiFetch } from "../api";
 
-export default function QuestCard({ quest, locId, onDone }) {
+export default function QuestCard({ quest, locId, onDone, legendary = false }) {
   const [selected, setSelected] = useState(null);
   const [result, setResult] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -13,7 +13,7 @@ export default function QuestCard({ quest, locId, onDone }) {
     try {
       const data = await apiFetch(`/api/map/${locId}/quests/${quest.id}/answer`, {
         method: "POST",
-        body: JSON.stringify({ answer_idx: idx }),
+        body: JSON.stringify({ answer_idx: idx, legendary }),
       });
       setResult(data);
     } finally {
@@ -45,7 +45,9 @@ export default function QuestCard({ quest, locId, onDone }) {
       {result && (
         <div style={{ marginTop: 10 }}>
           <div style={{ color: result.correct ? "#4cd964" : "#ff3b30", fontWeight: 600, marginBottom: 4 }}>
-            {result.correct ? `✅ +${result.xp_earned} XP, +${result.coins_earned} ИР` : "❌ Неверно"}
+            {result.correct
+              ? `✅ +${result.xp_earned} XP, +${result.coins_earned} ИР${result.legendary ? " ⚡×2" : ""}`
+              : `❌ Неверно${result.legendary ? " (−50 XP штраф)" : ""}`}
           </div>
           <div style={{ fontSize: 13, color: "var(--hint)" }}>{result.explanation}</div>
           {result.new_achievements?.map((a) => (

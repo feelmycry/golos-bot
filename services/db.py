@@ -31,6 +31,10 @@ async def init_db() -> None:
         try:
             await db.execute("ALTER TABLE users ADD COLUMN is_blocked INTEGER DEFAULT 0")
         except Exception:
+            pass
+        try:
+            await db.execute("ALTER TABLE users ADD COLUMN free_messages_used INTEGER DEFAULT 0")
+        except Exception:
             pass  # Column already exists
         await db.execute("""
             CREATE TABLE IF NOT EXISTS sessions (
@@ -258,6 +262,16 @@ async def init_db() -> None:
                 file_name  TEXT,
                 file_type  TEXT,
                 created_at TEXT    DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS game_flash_quiz_log (
+                user_id  INTEGER NOT NULL,
+                date     TEXT    NOT NULL,
+                score    INTEGER DEFAULT 0,
+                xp       INTEGER DEFAULT 0,
+                coins    INTEGER DEFAULT 0,
+                PRIMARY KEY (user_id, date)
             )
         """)
         for col in (
@@ -524,6 +538,29 @@ async def get_user_stats(user_id: int) -> dict:
         "by_stage": by_stage,
         "recent_sessions": recent_sessions,
     }
+
+
+async def get_free_messages_used(user_id: int) -> int:
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        row = await (await db.execute(
+            "SELECT free_messages_used FROM users WHERE telegram_id = ?", (user_id,)
+        )).fetchone()
+        return row["free_messages_used"] if row else 0
+
+
+async def increment_free_messages(user_id: int) -> int:
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            "UPDATE users SET free_messages_used = free_messages_used + 1 WHERE telegram_id = ?",
+            (user_id,)
+        )
+        await db.commit()
+        db.row_factory = aiosqlite.Row
+        row = await (await db.execute(
+            "SELECT free_messages_used FROM users WHERE telegram_id = ?", (user_id,)
+        )).fetchone()
+        return row["free_messages_used"] if row else 0
 
 
 async def get_user_session_detail(session_id: int, user_id: int) -> dict | None:
@@ -1511,6 +1548,57 @@ async def log_teacher_file(user_id: int, file_id: str, file_name: str, file_type
             await db.commit()
     except Exception:
         pass
+
+
+# ── Flash Quiz ────────────────────────────────────────────────────────────────
+
+async def game_flash_today_done(user_id: int) -> bool:
+    today = date.today().isoformat()
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute(
+            "SELECT 1 FROM game_flash_quiz_log WHERE user_id = ? AND date = ?",
+            (user_id, today),
+        )
+        return bool(await cur.fetchone())
+
+
+async def game_save_flash_result(user_id: int, score: int, xp: int, coins: int) -> bool:
+    today = date.today().isoformat()
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute(
+            "SELECT 1 FROM game_flash_quiz_log WHERE user_id = ? AND date = ?",
+            (user_id, today),
+        )
+        if await cur.fetchone():
+            return False
+        await db.execute(
+            "INSERT INTO game_flash_quiz_log (user_id, date, score, xp, coins) VALUES (?, ?, ?, ?, ?)",
+            (user_id, today, score, xp, coins),
+        )
+        await db.execute(
+            "UPDATE game_players SET xp = xp + ?, coins = coins + ? WHERE user_id = ?",
+            (xp, coins, user_id),
+        )
+        await db.commit()
+        return True
+
+
+async def game_get_open_duels(user_id: int, limit: int = 10) -> list[dict]:
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(
+            """SELECT d.id, d.challenger_id, d.created_at,
+                      u.first_name AS challenger_name
+               FROM game_duels d
+               JOIN users u ON u.telegram_id = d.challenger_id
+               WHERE d.status = 'pending'
+                 AND d.challenger_id != ?
+                 AND datetime(d.created_at) > datetime('now', '-24 hours')
+               ORDER BY d.created_at DESC
+               LIMIT ?""",
+            (user_id, limit),
+        )
+        return [dict(r) for r in await cur.fetchall()]
 
 
 async def get_teacher_files(user_id: int | None = None, limit: int = 30) -> list[dict]:
