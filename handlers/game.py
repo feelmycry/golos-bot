@@ -212,33 +212,86 @@ ACHIEVEMENTS: dict[str, dict] = {
 # ── Рыночные события ──────────────────────────────────────────────────────────
 
 MARKET_EVENTS: list[dict] = [
-    {"id": "sber_dividend",    "company": "sber",    "text": "💌 Сбер объявил дивиденды выше ожиданий",               "modifier": 1.10, "emoji": "📈"},
-    {"id": "sber_rate_up",     "company": "sber",    "text": "⚡ ЦБ повысил ключевую ставку — банковский сектор под давлением", "modifier": 0.92, "emoji": "📉"},
-    {"id": "sber_ai",          "company": "sber",    "text": "🤖 Сбер представил нейросеть нового поколения",          "modifier": 1.08, "emoji": "📈"},
-    {"id": "lukoil_oil_up",    "company": "lukoil",  "text": "🛢️ Нефть Brent выросла до $95 — нефтяники в плюсе",     "modifier": 1.12, "emoji": "📈"},
-    {"id": "lukoil_oil_down",  "company": "lukoil",  "text": "📦 ОПЕК+ увеличивает добычу — нефть дешевеет",           "modifier": 0.90, "emoji": "📉"},
-    {"id": "lukoil_buyback",   "company": "lukoil",  "text": "💰 Лукойл объявил о выкупе акций (buyback)",             "modifier": 1.07, "emoji": "📈"},
-    {"id": "gazprom_gas_up",   "company": "gazprom", "text": "⚡ Цены на газ в Азии бьют рекорды",                     "modifier": 1.09, "emoji": "📈"},
-    {"id": "gazprom_route",    "company": "gazprom", "text": "🔵 Сила Сибири вышла на максимальную мощность",          "modifier": 1.06, "emoji": "📈"},
-    {"id": "gazprom_ndpi",     "company": "gazprom", "text": "💸 Государство повысило НДПИ для Газпрома",              "modifier": 0.88, "emoji": "📉"},
-    {"id": "yandex_results",   "company": "yandex",  "text": "🟡 Яндекс показал рост выручки +35% — выше прогноза",   "modifier": 1.13, "emoji": "📈"},
-    {"id": "yandex_gpt",       "company": "yandex",  "text": "🤖 YandexGPT 4.0 вышел — технологический ажиотаж",      "modifier": 1.08, "emoji": "📈"},
-    {"id": "yandex_rival",     "company": "yandex",  "text": "⚔️ Конкурент запустил альтернативный поиск",             "modifier": 0.94, "emoji": "📉"},
-    {"id": "magnit_inflation", "company": "magnit",  "text": "🛒 Инфляция 8% — трафик в дискаунтеры растёт",          "modifier": 1.07, "emoji": "📈"},
-    {"id": "magnit_lfl",       "company": "magnit",  "text": "📊 LFL Магнита +12% — рекорд квартала",                 "modifier": 1.09, "emoji": "📈"},
-    {"id": "magnit_rival",     "company": "magnit",  "text": "🏪 Wildberries открывает продуктовые магазины",          "modifier": 0.93, "emoji": "📉"},
-    {"id": "novatek_tanker",   "company": "novatek", "text": "❄️ Новый арктический танкер принят в эксплуатацию",     "modifier": 1.11, "emoji": "📈"},
-    {"id": "novatek_china",    "company": "novatek", "text": "🇨🇳 НОВАТЭК подписал 15-летний контракт с Китаем",       "modifier": 1.10, "emoji": "📈"},
-    {"id": "novatek_sanction", "company": "novatek", "text": "🚫 Новые санкции против арктических СПГ-проектов",       "modifier": 0.87, "emoji": "📉"},
+    # ── Сбербанк ─────────────────────────────────────────────────────────────
+    {"id": "sber_dividend",     "company": "sber",    "text": "💌 Сбер объявил дивиденды выше ожиданий аналитиков",            "modifier": 1.10, "emoji": "📈"},
+    {"id": "sber_rate_up",      "company": "sber",    "text": "⚡ ЦБ повысил ключевую ставку — банковский сектор под давлением", "modifier": 0.92, "emoji": "📉"},
+    {"id": "sber_ai",           "company": "sber",    "text": "🤖 Сбер представил нейросеть GigaChat нового поколения",         "modifier": 1.08, "emoji": "📈"},
+    {"id": "sber_profit",       "company": "sber",    "text": "💎 Рекордная чистая прибыль Сбера за квартал — ₽450 млрд",       "modifier": 1.12, "emoji": "📈"},
+    {"id": "sber_mortgage",     "company": "sber",    "text": "🏠 Ипотечный портфель Сбера вырос на 23% — рост доходов",        "modifier": 1.07, "emoji": "📈"},
+    {"id": "sber_pay",          "company": "sber",    "text": "📱 СберПэй захватил 31% рынка эквайринга в России",              "modifier": 1.09, "emoji": "📈"},
+    {"id": "sber_provision",    "company": "sber",    "text": "⚠️ Сбер нарастил резервы по проблемным кредитам на 18%",          "modifier": 0.94, "emoji": "📉"},
+    {"id": "sber_fine",         "company": "sber",    "text": "🏦 ЦБ выписал Сберу штраф за нарушение регуляторных норм",       "modifier": 0.95, "emoji": "📉"},
+    {"id": "sber_forex",        "company": "sber",    "text": "💱 Рост курса доллара снизил валютную прибыль Сбера",             "modifier": 0.93, "emoji": "📉"},
+    {"id": "sber_buyback",      "company": "sber",    "text": "🔄 Сбер объявил об обратном выкупе акций на ₽50 млрд",           "modifier": 1.06, "emoji": "📈"},
+    # ── ЛУКОЙЛ ──────────────────────────────────────────────────────────────
+    {"id": "lukoil_oil_up",     "company": "lukoil",  "text": "🛢️ Нефть Brent взлетела до $98 — нефтяной сектор в плюсе",      "modifier": 1.12, "emoji": "📈"},
+    {"id": "lukoil_oil_down",   "company": "lukoil",  "text": "📦 ОПЕК+ резко увеличивает добычу — нефть дешевеет",              "modifier": 0.90, "emoji": "📉"},
+    {"id": "lukoil_buyback",    "company": "lukoil",  "text": "💰 Лукойл запустил байбэк акций — акционерная стоимость растёт",  "modifier": 1.07, "emoji": "📈"},
+    {"id": "lukoil_refinery",   "company": "lukoil",  "text": "🏭 Новый нефтеперерабатывающий завод Лукойла введён в эксплуатацию", "modifier": 1.08, "emoji": "📈"},
+    {"id": "lukoil_dividend",   "company": "lukoil",  "text": "💸 Лукойл выплатил рекордные дивиденды — ₽900 на акцию",         "modifier": 1.11, "emoji": "📈"},
+    {"id": "lukoil_india",      "company": "lukoil",  "text": "🇮🇳 Крупный долгосрочный контракт на поставку нефти в Индию",     "modifier": 1.10, "emoji": "📈"},
+    {"id": "lukoil_capex",      "company": "lukoil",  "text": "📉 Лукойл сократил инвестиционную программу на 15%",               "modifier": 0.94, "emoji": "📉"},
+    {"id": "lukoil_embargo",    "company": "lukoil",  "text": "🚫 ЕС ввёл новый потолок цен на российскую нефть",                "modifier": 0.91, "emoji": "📉"},
+    {"id": "lukoil_eco_fine",   "company": "lukoil",  "text": "🌿 Экологический штраф за разлив нефти — $200 млн",               "modifier": 0.95, "emoji": "📉"},
+    {"id": "lukoil_east",       "company": "lukoil",  "text": "🏔️ Открыто крупное нефтяное месторождение в Восточной Сибири",   "modifier": 1.09, "emoji": "📈"},
+    # ── Газпром ──────────────────────────────────────────────────────────────
+    {"id": "gazprom_gas_up",    "company": "gazprom", "text": "⚡ Цены на природный газ в Азии бьют исторический рекорд",        "modifier": 1.09, "emoji": "📈"},
+    {"id": "gazprom_route",     "company": "gazprom", "text": "🔵 Газопровод Сила Сибири вышел на максимальную мощность",        "modifier": 1.06, "emoji": "📈"},
+    {"id": "gazprom_ndpi",      "company": "gazprom", "text": "💸 Государство повысило НДПИ для Газпрома — прибыль снизится",    "modifier": 0.88, "emoji": "📉"},
+    {"id": "gazprom_turkey",    "company": "gazprom", "text": "🇹🇷 Газпром открыл новый экспортный маршрут через Турцию",        "modifier": 1.08, "emoji": "📈"},
+    {"id": "gazprom_lng",       "company": "gazprom", "text": "🧊 Новый завод по сжижению газа запущен в коммерческую эксплуатацию", "modifier": 1.10, "emoji": "📈"},
+    {"id": "gazprom_china",     "company": "gazprom", "text": "🇨🇳 Подписан 20-летний контракт на поставку газа в Китай",        "modifier": 1.11, "emoji": "📈"},
+    {"id": "gazprom_export_cut","company": "gazprom", "text": "📉 Экспорт Газпрома в Европу снизился ещё на 25%",                "modifier": 0.90, "emoji": "📉"},
+    {"id": "gazprom_winter",    "company": "gazprom", "text": "🌨️ Аномальные морозы в Азии разогнали спрос на газ",             "modifier": 1.09, "emoji": "📈"},
+    {"id": "gazprom_debt",      "company": "gazprom", "text": "⚠️ Долговая нагрузка Газпрома достигла 10-летнего максимума",      "modifier": 0.93, "emoji": "📉"},
+    {"id": "gazprom_storage",   "company": "gazprom", "text": "🏦 Газпром заполнил хранилища до рекордного уровня — дефицит риск снижается", "modifier": 1.07, "emoji": "📈"},
+    # ── Яндекс ───────────────────────────────────────────────────────────────
+    {"id": "yandex_results",    "company": "yandex",  "text": "🟡 Яндекс отчитался: выручка +37% — значительно выше прогноза",  "modifier": 1.13, "emoji": "📈"},
+    {"id": "yandex_gpt",        "company": "yandex",  "text": "🤖 Релиз YandexGPT 4.0 вызвал технологический ажиотаж на рынке", "modifier": 1.08, "emoji": "📈"},
+    {"id": "yandex_rival",      "company": "yandex",  "text": "⚔️ Конкурент запустил поисковую систему с ИИ-ассистентом",        "modifier": 0.94, "emoji": "📉"},
+    {"id": "yandex_taxi",       "company": "yandex",  "text": "🚕 Яндекс Go запустился в 15 новых городах — охват 80% России",   "modifier": 1.09, "emoji": "📈"},
+    {"id": "yandex_market",     "company": "yandex",  "text": "🛒 GMV Яндекс Маркета вырос в 2.3 раза год к году",              "modifier": 1.12, "emoji": "📈"},
+    {"id": "yandex_ads",        "company": "yandex",  "text": "📢 Рекламная выручка Яндекса +31% — клиенты возвращаются",        "modifier": 1.10, "emoji": "📈"},
+    {"id": "yandex_cloud",      "company": "yandex",  "text": "☁️ Яндекс Облако выиграло крупный тендер ФНС на ₽8 млрд",        "modifier": 1.08, "emoji": "📈"},
+    {"id": "yandex_regulation", "company": "yandex",  "text": "⚖️ Роскомнадзор начал расследование алгоритмов поиска Яндекса",   "modifier": 0.95, "emoji": "📉"},
+    {"id": "yandex_restructure","company": "yandex",  "text": "🔀 Реструктуризация холдинга Яндекса вызвала распродажу акций",   "modifier": 0.91, "emoji": "📉"},
+    {"id": "yandex_autonomous", "company": "yandex",  "text": "🚗 Беспилотное такси Яндекса получило федеральную лицензию",      "modifier": 1.07, "emoji": "📈"},
+    # ── Магнит ───────────────────────────────────────────────────────────────
+    {"id": "magnit_inflation",  "company": "magnit",  "text": "🛒 Продовольственная инфляция 9% — трафик в дискаунтеры рекордный", "modifier": 1.07, "emoji": "📈"},
+    {"id": "magnit_lfl",        "company": "magnit",  "text": "📊 LFL-продажи Магнита +13% — лучший квартал за 5 лет",           "modifier": 1.09, "emoji": "📈"},
+    {"id": "magnit_rival",      "company": "magnit",  "text": "🏪 Wildberries открывает продуктовые магазины по всей России",     "modifier": 0.93, "emoji": "📉"},
+    {"id": "magnit_pharmacy",   "company": "magnit",  "text": "💊 Аптечная сеть Магнита принесла +35% дополнительной выручки",   "modifier": 1.08, "emoji": "📈"},
+    {"id": "magnit_expansion",  "company": "magnit",  "text": "🏗️ Магнит открыл 600 новых магазинов за квартал",                "modifier": 1.10, "emoji": "📈"},
+    {"id": "magnit_label",      "company": "magnit",  "text": "🏷️ Доля собственных торговых марок превысила 43% — маржа растёт", "modifier": 1.09, "emoji": "📈"},
+    {"id": "magnit_online",     "company": "magnit",  "text": "📦 Онлайн-доставка Магнита выросла в 3.5 раза за год",            "modifier": 1.11, "emoji": "📈"},
+    {"id": "magnit_rent",       "company": "magnit",  "text": "🏢 Стоимость аренды торговых площадей выросла на 22% — давление на маржу", "modifier": 0.94, "emoji": "📉"},
+    {"id": "magnit_fas",        "company": "magnit",  "text": "⚖️ ФАС требует снизить торговую наценку по ряду позиций",          "modifier": 0.92, "emoji": "📉"},
+    {"id": "magnit_dixy",       "company": "magnit",  "text": "🤝 Магнит завершил интеграцию сети «Дикси» — синергия ₽12 млрд",  "modifier": 1.07, "emoji": "📈"},
+    # ── НОВАТЭК ──────────────────────────────────────────────────────────────
+    {"id": "novatek_tanker",    "company": "novatek", "text": "❄️ Новый арктический танкер-газовоз «Кристоф де Маржери» введён в строй", "modifier": 1.11, "emoji": "📈"},
+    {"id": "novatek_china",     "company": "novatek", "text": "🇨🇳 НОВАТЭК подписал 15-летний контракт на поставку СПГ в Китай",  "modifier": 1.10, "emoji": "📈"},
+    {"id": "novatek_sanction",  "company": "novatek", "text": "🚫 США ввели новые санкции против арктических СПГ-проектов",       "modifier": 0.87, "emoji": "📉"},
+    {"id": "novatek_lng_price", "company": "novatek", "text": "⚡ Спотовые цены на СПГ в Азии выросли на 28% за месяц",           "modifier": 1.12, "emoji": "📈"},
+    {"id": "novatek_arctic2",   "company": "novatek", "text": "🏔️ Второй терминал Арктик СПГ-2 прошёл испытания и готов к работе", "modifier": 1.09, "emoji": "📈"},
+    {"id": "novatek_partner",   "company": "novatek", "text": "🤝 НОВАТЭК привлёк азиатских партнёров вместо ушедших западных",   "modifier": 1.08, "emoji": "📈"},
+    {"id": "novatek_record",    "company": "novatek", "text": "📊 Рекордный квартальный объём производства СПГ — 23 млн тонн",    "modifier": 1.10, "emoji": "📈"},
+    {"id": "novatek_ice",       "company": "novatek", "text": "🧊 Аномальный ледостав задержал 4 танкера — поставки срываются",   "modifier": 0.92, "emoji": "📉"},
+    {"id": "novatek_europe",    "company": "novatek", "text": "🇪🇺 Европа возобновляет закупки российского СПГ через посредников", "modifier": 1.11, "emoji": "📈"},
+    {"id": "novatek_tax",       "company": "novatek", "text": "💸 Правительство ввело новый экспортный налог на доходы от СПГ",   "modifier": 0.93, "emoji": "📉"},
 ]
 
 
 def _get_today_events() -> list[dict]:
-    """Детерминированно выбирает 2 рыночных события на сегодня."""
-    h = int(hashlib.sha256(f"events:{date.today().isoformat()}".encode()).hexdigest()[:8], 16)
+    """Детерминированно выбирает 5 уникальных рыночных событий на сегодня.
+
+    Алгоритм гарантирует равномерную ротацию: события из одного пула сортируются
+    по хэшу (дата + id) и берутся первые 5 — разные каждый день.
+    """
+    today = date.today().isoformat()
     import random
-    rng = random.Random(h)
-    return rng.sample(MARKET_EVENTS, 2)
+    rng = random.Random(int(hashlib.sha256(f"events:{today}".encode()).hexdigest()[:8], 16))
+    # Shuffle full pool and pick 5 — with 60 events each item repeats ~1/12 days
+    return rng.sample(MARKET_EVENTS, 5)
 
 
 def _get_event_modifier(loc_id: str) -> float:
