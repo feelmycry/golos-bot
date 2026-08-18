@@ -45,6 +45,9 @@ _REPLY_TEXTS = {
     "📚 Обучение",
     "👨‍🏫 Учитель",
     "🎮 Игра",
+    "🗂 База знаний",
+    "📖 Литература",
+    "👶 Для детей",
     "💳 Оплатить",
     "🆘 Поддержка",
 }
@@ -56,6 +59,7 @@ def _reply_kb() -> ReplyKeyboardMarkup:
             [KeyboardButton(text="🎯 Тренировка"),   KeyboardButton(text="📰 Анализ новостей")],
             [KeyboardButton(text="📈 Анализ акций"), KeyboardButton(text="📚 Обучение")],
             [KeyboardButton(text="👨‍🏫 Учитель"),      KeyboardButton(text="🎮 Игра")],
+            [KeyboardButton(text="🗂 База знаний"),  KeyboardButton(text="📖 Литература"), KeyboardButton(text="👶 Для детей")],
             [KeyboardButton(text="💳 Оплатить"),     KeyboardButton(text="🆘 Поддержка")],
         ],
         resize_keyboard=True,
@@ -390,6 +394,34 @@ async def handle_reply_menu(message: Message, state: FSMContext):
             "🆘 <b>Поддержка</b>\n\nВыберите тему обращения:",
             parse_mode="HTML",
             reply_markup=_support_menu_kb(),
+        )
+
+    elif "База знаний" in t:
+        await message.answer(
+            "🚧 <b>База знаний</b>\n\nРаздел в разработке — скоро появятся материалы по действующим продуктам.",
+            parse_mode="HTML",
+        )
+
+    elif "Литература" in t:
+        from handlers.literature import _lit_main_kb
+        if message.from_user.id in ADMIN_IDS:
+            from states.literature import Literature
+            await state.set_state(Literature.main_menu)
+            await message.answer(
+                "📚 <b>Литература</b>\n\nВыберите действие:",
+                parse_mode="HTML",
+                reply_markup=_lit_main_kb(),
+            )
+        else:
+            await message.answer(
+                "🚧 <b>Литература</b>\n\nРаздел в разработке — скоро появится!",
+                parse_mode="HTML",
+            )
+
+    elif "Для детей" in t:
+        await message.answer(
+            "🚧 <b>Инвестиции для детей</b>\n\nРаздел в разработке — скоро появится!",
+            parse_mode="HTML",
         )
 
 
