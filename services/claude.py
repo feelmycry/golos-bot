@@ -99,7 +99,7 @@ async def get_feedback(
     prompt = build_feedback_prompt(messages, last_employee, stage, product, mode, hidden_product)
     response = await _get_client().messages.create(
         model="claude-sonnet-4-6",
-        max_tokens=500,
+        max_tokens=1500,
         messages=[{"role": "user", "content": prompt}],
     )
     return _strip_markdown(response.content[0].text.strip())
@@ -115,7 +115,7 @@ async def get_hint(
     prompt = build_hint_prompt(messages, stage, product, mode, hidden_product)
     response = await _get_client().messages.create(
         model="claude-sonnet-4-6",
-        max_tokens=500,
+        max_tokens=1500,
         messages=[{"role": "user", "content": prompt}],
     )
     return _strip_markdown(response.content[0].text.strip())
@@ -132,7 +132,7 @@ async def get_mid_feedback(
     prompt = build_mid_feedback_prompt(messages, stage, product, profile, mode, hidden_product)
     response = await _get_client().messages.create(
         model="claude-sonnet-4-6",
-        max_tokens=700,
+        max_tokens=2000,
         messages=[{"role": "user", "content": prompt}],
     )
     return _strip_markdown(response.content[0].text.strip())
@@ -149,7 +149,7 @@ async def get_session_summary(
     prompt = build_summary_prompt(messages, stage, product, profile, mode, hidden_product)
     response = await _get_client().messages.create(
         model="claude-sonnet-4-6",
-        max_tokens=800,
+        max_tokens=2000,
         messages=[{"role": "user", "content": prompt}],
     )
     return _strip_markdown(response.content[0].text.strip())
@@ -349,6 +349,114 @@ async def teacher_chat(messages: list) -> str:
         messages=messages[-30:],
     )
     return response.content[0].text.strip()
+
+
+async def analyze_news_screenshot(image_bytes: bytes, product_id: str) -> str:
+    """Analyze a news screenshot image using Claude vision."""
+    from prompts.news_prompts import PRODUCT_NAMES, _PRODUCT_CONTEXTS
+    product_name = PRODUCT_NAMES.get(product_id, product_id)
+    context = _PRODUCT_CONTEXTS.get(product_id, "")
+
+    if product_id == "general":
+        client_advice = (
+            "💼 <b>Новому клиенту:</b> [1–2 предложения: какой инструмент из линейки Альфа-Банка "
+            "наиболее актуален в текущей ситуации и почему]\n\n"
+            "📋 <b>Действующему клиенту:</b> [1–2 предложения: держать, докупать или фиксировать прибыль]"
+        )
+    else:
+        client_advice = (
+            f"💼 <b>Новому клиенту:</b> [1–2 предложения: стоит ли входить в «{product_name}» "
+            f"с учётом этой новости]\n\n"
+            f"📋 <b>Действующему клиенту</b> (уже оформившему «{product_name}»): "
+            f"[1–2 предложения: ждать / докупать / выходить]"
+        )
+
+    prompt = (
+        f"Ты — инвестиционный аналитик Альфа-Банка. Перед тобой скриншот новости. "
+        f"Прочитай текст на изображении и проанализируй влияние этой новости на продукт.\n\n"
+        f"ПРОДУКТ: {product_name}\n"
+        f"ХАРАКТЕРИСТИКИ: {context}\n\n"
+        f"Ответь строго в следующем формате (HTML-теги <b> и <i>):\n\n"
+        f"📰 <b>Анализ влияния новости</b>\n\n"
+        f"📌 <b>Продукт:</b> {product_name}\n"
+        f"[📈 Влияние: Позитивное / 📉 Влияние: Негативное / ➡️ Влияние: Нейтральное]\n\n"
+        f"[3–5 предложений: о чём новость и механизм влияния на данный продукт]\n\n"
+        f"{client_advice}\n\n"
+        f"⚠️ <i>Не является инвестиционной рекомендацией.</i>"
+    )
+
+    img_b64 = base64.standard_b64encode(image_bytes).decode()
+    response = await _get_client().messages.create(
+        model="claude-sonnet-4-6",
+        max_tokens=900,
+        messages=[{
+            "role": "user",
+            "content": [
+                {
+                    "type": "image",
+                    "source": {
+                        "type": "base64",
+                        "media_type": "image/jpeg",
+                        "data": img_b64,
+                    },
+                },
+                {"type": "text", "text": prompt},
+            ],
+        }],
+    )
+    return response.content[0].text.strip()
+
+
+async def analyze_book_content(text: str, filename: str) -> str:
+    """Analyze a book's text content and return structured summary with key insights."""
+    prompt = (
+        f"Ты — опытный аналитик инвестиционной литературы. "
+        f"Проанализируй книгу «{filename}».\n\n"
+        f"СОДЕРЖИМОЕ:\n{text[:18000]}\n\n"
+        f"Дай развёрнутый анализ (HTML-теги <b> и <i>, без markdown-форматирования):\n\n"
+        f"<b>📖 Краткое содержание</b>\n"
+        f"[3-4 абзаца: о чём книга, главные темы и идеи]\n\n"
+        f"<b>💡 Ключевые концепции</b>\n"
+        f"[5-7 главных идей с кратким объяснением каждой]\n\n"
+        f"<b>🎯 Основные выводы</b>\n"
+        f"[5-7 практических выводов для инвестора]\n\n"
+        f"<b>💰 Применение на практике</b>\n"
+        f"[2-3 предложения: как использовать знания в работе банковского сотрудника]\n\n"
+        f"<b>⭐ Кому рекомендована</b>\n"
+        f"[1-2 предложения: целевая аудитория книги]"
+    )
+    response = await _get_client().messages.create(
+        model="claude-sonnet-4-6",
+        max_tokens=3000,
+        messages=[{"role": "user", "content": prompt}],
+    )
+    return response.content[0].text.strip()
+
+
+async def generate_book_quiz(book_title: str, book_author: str, summary_text: str) -> list[dict]:
+    """Generate 20 multiple-choice quiz questions about a book."""
+    import json as _json
+    prompt = (
+        f"Создай тест по инвестиционной книге «{book_title}» автора {book_author}.\n\n"
+        f"Материал для тестирования:\n{summary_text}\n\n"
+        f"Сгенерируй ровно 20 вопросов на русском языке с 4 вариантами ответа (A, B, C, D).\n"
+        f"Вопросы должны проверять понимание ключевых идей и концепций книги. Уровень — средний.\n\n"
+        f"Верни ТОЛЬКО валидный JSON-массив без пояснений, точно в этом формате:\n"
+        f'[{{"question":"...","A":"...","B":"...","C":"...","D":"...","correct":"A","explanation":"краткое объяснение 1-2 предложения"}}]'
+    )
+    response = await _get_client().messages.create(
+        model="claude-sonnet-4-6",
+        max_tokens=6000,
+        messages=[{"role": "user", "content": prompt}],
+    )
+    text = response.content[0].text.strip()
+    if "```" in text:
+        parts = text.split("```")
+        text = parts[1] if len(parts) > 1 else parts[0]
+        if text.startswith("json"):
+            text = text[4:].strip()
+    questions = _json.loads(text)
+    return questions[:20] if isinstance(questions, list) else []
 
 
 async def teacher_chat_with_pdf(history: list, pdf_bytes: bytes, filename: str, question: str) -> str:

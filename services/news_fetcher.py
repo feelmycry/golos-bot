@@ -23,17 +23,40 @@ _HEADERS = {
 _48H_LIMIT = 48
 
 
-async def fetch_news() -> list[dict]:
-    results = []
+def _is_within_hours(date_str: str, hours: int) -> bool:
+    if not date_str:
+        return True
+    cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
+    for fmt in ("%Y-%m-%dT%H:%M:%S%z", "%Y-%m-%dT%H:%M:%SZ", "%Y-%m-%d"):
+        try:
+            dt = datetime.strptime(date_str[:19], fmt[:len(fmt)])
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return dt >= cutoff
+        except ValueError:
+            continue
+    return True
 
-    if _PLAYWRIGHT_AVAILABLE:
+
+async def fetch_news(hours: int = 48) -> list[dict]:
+    # For 7 days fetch more articles from GraphQL
+    graphql_target = 300 if hours > 48 else 80
+
+    results = []
+    try:
+        items = await _fetch_alfabank_graphql(target=graphql_target)
+        filtered = [it for it in items if _is_within_hours(it["date"], hours)]
+        results.extend(filtered)
+    except Exception:
+        pass
+
+    if not results and _PLAYWRIGHT_AVAILABLE:
         try:
             playwright_items = await _fetch_with_playwright()
             results.extend(playwright_items)
         except Exception:
             pass
 
-    # Smart-Lab via aiohttp as fallback if playwright sources returned nothing
     if not results:
         try:
             smartlab_items = await _fetch_smartlab(10)
@@ -94,7 +117,103 @@ def _extract_date_from_url(url: str) -> str:
     return ""
 
 
+_ALFA_GRAPHQL_URL = "https://alfabank.ru/api/v1/eye-of-investor/graphql"
+
+_ALFA_GRAPHQL_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) "
+        "Chrome/125.0.0.0 Safari/537.36"
+    ),
+    "Accept": "application/json",
+    "Accept-Language": "ru-RU,ru;q=0.9",
+    "Content-Type": "application/json",
+    "Referer": "https://alfabank.ru/alfa-investor/",
+    "Origin": "https://alfabank.ru",
+}
+
+_ALFA_RUBRICS = [
+    "opinions", "personal_experience_and_transactions", "bonds", "dividends",
+    "funds_etf", "third_echelon", "futures_and_options", "analytics",
+    "trading_and_technical_analysis", "economy_and_trands", "education_and_tips",
+    "long_term_investments", "alternative_investments", "questions_and_answers",
+    "memes", "community", "market_situation", "news", "investment_ideas", "tactics",
+]
+
+_ALFA_QUERY = """
+query GetFeedArticles($publicationsPageFilter: CursorPageFilter, $rubricCodesFilter: StringFilterIn) {
+  getFeedPublications(
+    filter: {type: {eq: "article"}, rubricCodes: $rubricCodesFilter}
+    page: $publicationsPageFilter
+  ) {
+    pagination { nextCursor hasNextPage }
+    publications {
+      ... on Article {
+        title
+        path
+        publishAt
+        rubric { name }
+      }
+    }
+  }
+}
+"""
+
+
+async def _fetch_alfabank_graphql(target: int = 80) -> list[dict]:
+    items = []
+    cursor = None
+    timeout = aiohttp.ClientTimeout(total=20)
+
+    async with aiohttp.ClientSession(headers=_ALFA_GRAPHQL_HEADERS, timeout=timeout) as session:
+        while len(items) < target:
+            page_filter = {"limit": 20}
+            if cursor:
+                page_filter["cursor"] = cursor
+
+            payload = {
+                "query": _ALFA_QUERY,
+                "variables": {
+                    "publicationsPageFilter": page_filter,
+                    "rubricCodesFilter": {"in": _ALFA_RUBRICS},
+                },
+            }
+
+            try:
+                async with session.post(_ALFA_GRAPHQL_URL, json=payload) as resp:
+                    if resp.status != 200:
+                        break
+                    data = await resp.json()
+            except Exception:
+                break
+
+            feed = data.get("data", {}).get("getFeedPublications", {})
+            publications = feed.get("publications", [])
+            pagination = feed.get("pagination", {})
+
+            for pub in publications:
+                title = pub.get("title", "").strip()
+                if not title:
+                    continue
+                date_str = pub.get("publishAt", "")[:10]
+                items.append({
+                    "title": title[:200],
+                    "text": "",
+                    "source": "АльфаБанк Инвестор",
+                    "date": date_str,
+                })
+
+            if not pagination.get("hasNextPage"):
+                break
+            cursor = pagination.get("nextCursor")
+            if not cursor:
+                break
+
+    return items
+
+
 async def _scrape_alfabank(page) -> list[dict]:
+    # Playwright DOM scrape of the initial page (emergency fallback)
     try:
         await page.goto(
             "https://alfabank.ru/alfa-investor/",
@@ -103,70 +222,19 @@ async def _scrape_alfabank(page) -> list[dict]:
         )
         await _wait_for_content(page, min_chars=1000, timeout_sec=10)
 
-        # Extract all article links + attempt to get date from nearby <time> or parent text
         links = await page.evaluate("""
             () => {
-                const anchors = Array.from(document.querySelectorAll('a[href]'));
                 const seen = new Set();
-                const results = [];
-
-                for (const a of anchors) {
-                    const url = a.href;
-                    const title = a.innerText.trim().replace(/\\n/g, ' ').substring(0, 150);
-                    const isArticle = url.includes('/alfa-investor/t/') &&
-                                     !url.includes('#') &&
-                                     !url.includes('/category/') &&
-                                     url.length > 50 &&
-                                     title.length > 15 &&
-                                     !seen.has(url);
-                    if (!isArticle) continue;
-                    seen.add(url);
-
-                    // Try to find a <time datetime="..."> near the link
-                    let dateStr = '';
-                    const container = a.closest('article, li, .card, [class*="item"], [class*="news"]') || a.parentElement;
-                    if (container) {
-                        const timeEl = container.querySelector('time[datetime]');
-                        if (timeEl) dateStr = timeEl.getAttribute('datetime') || '';
-                        if (!dateStr) {
-                            // Fallback: look for date text pattern DD.MM.YYYY or YYYY-MM-DD
-                            const txt = container.innerText || '';
-                            const m = txt.match(/(\\d{4}-\\d{2}-\\d{2})/);
-                            if (m) dateStr = m[1];
-                        }
-                    }
-
-                    results.push({ href: url, text: title, dateStr: dateStr });
-                }
-                return results;
+                return Array.from(document.querySelectorAll('a[href*="/alfa-investor/t/"]'))
+                    .filter(a => !a.href.includes('/stocks/') && !a.href.includes('#') && !seen.has(a.href) && seen.add(a.href))
+                    .map(a => ({ href: a.href, text: a.innerText.trim().replace(/\\n/g, ' ').substring(0, 150) }));
             }
         """)
 
-        cutoff = datetime.now(timezone.utc) - timedelta(hours=_48H_LIMIT)
-        has_any_date = any(lnk.get("dateStr") for lnk in links)
-
-        items = []
-        for link in links:
-            title = link.get("text", "").strip()
-            if not title or len(title) <= 15:
-                continue
-
-            date_str = link.get("dateStr", "") or _extract_date_from_url(link.get("href", ""))
-
-            if has_any_date and date_str:
-                # We have reliable date info — filter strictly
-                if not _is_within_48h(date_str):
-                    continue
-            # If no date info at all on the page, include everything (can't filter)
-
-            items.append({
-                "title": title[:200],
-                "text": "",
-                "source": "АльфаБанк Инвестор",
-                "date": date_str,
-            })
-
-        return items
+        return [
+            {"title": lnk["text"][:200], "text": "", "source": "АльфаБанк Инвестор", "date": ""}
+            for lnk in links if len(lnk.get("text", "")) > 15
+        ]
     except Exception:
         return []
 

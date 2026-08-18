@@ -252,6 +252,24 @@ STAGE_NAMES = {
     "full": "Полная встреча (все этапы)",
 }
 
+# Products where the bundle split rule (вклад ≤ инвест.продукт) applies
+_BUNDLE_RULE_PRODUCTS = frozenset({
+    "oms", "opif", "pds",
+    "vtbpp_opifdu", "vtbpp_pds",
+    "vtbpm_uk", "vtbpm_pds",
+    "gpbp_pds",
+})
+
+_BUNDLE_RULE = (
+    "⚠️ ПРАВИЛО БАНДЛА (разделение суммы между вкладом и инвест.продуктом):\n"
+    "Если сотрудник предлагает разместить часть суммы на вкладе и часть в инвестиционном продукте "
+    "(ОМС, ОПИФ, ПДС, FortKnox / Фиксированный доход), пропорция обязательна:\n"
+    "— Вклад: не более 50% суммы\n"
+    "— Инвестиционный продукт: не менее 50% суммы\n"
+    "Допустимо: 50/50, 40/60, 30/70 (вклад ≤ инвест.продукту)\n"
+    "Нарушение: 60/40, 70/30, 80/20 (вклад > инвест.продукта) — ошибка сотрудника."
+)
+
 STAGE_ORDER = ["greeting", "needs", "presentation", "objections", "closing"]
 
 STAGE_OPENING_TRIGGERS = {
@@ -545,6 +563,10 @@ def build_hint_prompt(
     else:
         product_line = "Продукт: не выбран"
 
+    bundle_section = ""
+    if product in _BUNDLE_RULE_PRODUCTS or mode == "full":
+        bundle_section = f"\n{_BUNDLE_RULE}\n"
+
     history_lines = []
     for msg in messages[-12:]:
         role = "Клиент" if msg["role"] == "client" else "Сотрудник"
@@ -557,7 +579,7 @@ def build_hint_prompt(
 - Этап: {stage_name}
 - Цель этапа: {goal}
 - {product_line}
-
+{bundle_section}
 ПОСЛЕДНИЕ РЕПЛИКИ:
 {history}
 
@@ -592,6 +614,10 @@ def build_mid_feedback_prompt(
     else:
         product_line = "Продукт: не выбран"
 
+    bundle_section = ""
+    if product in _BUNDLE_RULE_PRODUCTS or mode == "full":
+        bundle_section = f"\n{_BUNDLE_RULE}\nЕсли в диалоге обсуждался бандл — проверь, соблюдена ли пропорция.\n"
+
     history_lines = []
     for msg in messages:
         role = "Клиент" if msg["role"] == "client" else "Сотрудник"
@@ -608,7 +634,7 @@ def build_mid_feedback_prompt(
 - Этап: {stage_name}
 - {product_line}
 - Реплик сотрудника: {employee_count}
-
+{bundle_section}
 ДИАЛОГ (с начала):
 {history}
 
@@ -706,6 +732,10 @@ def build_summary_prompt(
         history_lines.append(f"{role}: {msg['content']}")
     history = "\n".join(history_lines)
 
+    bundle_section = ""
+    if product in _BUNDLE_RULE_PRODUCTS or mode in ("full", "identify"):
+        bundle_section = f"\n{_BUNDLE_RULE}\nЕсли в сессии обсуждался бандл — обязательно проверь и укажи, правильно ли сотрудник применил пропорцию.\n"
+
     if mode == "identify" and hidden_product:
         correct_name = PRODUCT_INFO[hidden_product][0] if hidden_product in PRODUCT_INFO else "?"
         product_block = f"- Режим: ПОДБОР ПРОДУКТА\n- Правильный продукт для этого клиента: {correct_name}"
@@ -730,7 +760,7 @@ def build_summary_prompt(
 {product_block}
 - Тип клиента: {cohort_name}
 - Клиент: {profile.get("name", "")}
-
+{bundle_section}
 ПОЛНЫЙ ДИАЛОГ:
 {history}
 

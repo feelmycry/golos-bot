@@ -8,7 +8,7 @@ from aiogram.utils.keyboard import InlineKeyboardBuilder
 from states.training import Training
 from services.client_gen import generate_client
 from services.claude import get_opening_message
-from services.db import upsert_user, create_session, update_messages, get_user_stats
+from services.db import upsert_user, create_session, update_messages, get_user_stats, get_free_messages_used
 from services.photos import fetch_photos
 from services.subscription import is_subscribed
 from config import ADMIN_IDS
@@ -223,17 +223,18 @@ async def back_to_difficulty(callback: CallbackQuery, state: FSMContext):
 async def start_training(callback: CallbackQuery, state: FSMContext):
     user_id = callback.from_user.id
     if user_id not in ADMIN_IDS:
-        stats = await get_user_stats(user_id)
-        if stats["total"] > 0 and not await is_subscribed(user_id):
-            from handlers.payment import show_paywall
-            await callback.answer()
-            await callback.message.edit_text(
-                "🔒 <b>Пробная тренировка уже была использована</b>\n\n"
-                "Вы уже провели бесплатную тренировку. Для продолжения оформите подписку:",
-                parse_mode="HTML",
-            )
-            await show_paywall(callback.message)
-            return
+        if not await is_subscribed(user_id):
+            used = await get_free_messages_used(user_id)
+            if used >= 2:
+                from handlers.payment import show_paywall
+                await callback.answer()
+                await callback.message.edit_text(
+                    "🔒 <b>Пробный период завершён</b>\n\n"
+                    "Вы уже использовали бесплатные сообщения. Для продолжения оформите подписку:",
+                    parse_mode="HTML",
+                )
+                await show_paywall(callback.message)
+                return
     prev = await state.get_data()
     bank = prev.get("bank")
     segment = prev.get("segment")

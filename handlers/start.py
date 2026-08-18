@@ -84,8 +84,11 @@ def _main_kb(user_id: int = 0, miniapp_token: str = ""):
     b.button(text="📚 Обучение", callback_data="learning:menu")
     b.button(text="👨‍🏫 Учитель", callback_data="teacher:start")
     b.button(text="🎮 Игра", callback_data="game:open")
+    b.button(text="🗂 База знаний", callback_data="kb:menu")
     b.button(text="💳 Оплатить бота", callback_data="pay:menu")
     b.button(text="🆘 Поддержка", callback_data="support:menu")
+    b.button(text="📚 Литература", callback_data="lit:menu")
+    b.button(text="👶 Инвестиции для детей", callback_data="kids:menu")
     if MINIAPP_URL and user_id in ADMIN_IDS:
         url = f"{MINIAPP_URL}?t={miniapp_token}" if miniapp_token else MINIAPP_URL
         b.button(text="🎮 Играть", web_app=WebAppInfo(url=url))
@@ -541,6 +544,22 @@ async def show_help_guide(callback: CallbackQuery):
 @router.callback_query(F.data == "learning:stub")
 async def learning_stub(callback: CallbackQuery):
     await callback.answer("🚧 Раздел в разработке — скоро появится!", show_alert=True)
+
+
+@router.callback_query(F.data == "kb:menu")
+async def kb_menu(callback: CallbackQuery):
+    await callback.answer(
+        "🚧 База знаний в разработке.\n\nСкоро здесь появятся материалы по действующим продуктам.",
+        show_alert=True,
+    )
+
+
+@router.callback_query(F.data == "kids:menu")
+async def kids_menu(callback: CallbackQuery):
+    await callback.answer(
+        "🚧 Инвестиции для детей — раздел в разработке.\n\nСкоро появится!",
+        show_alert=True,
+    )
 
 
 _PRODUCT_LABELS = {

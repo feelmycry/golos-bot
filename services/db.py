@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import json
 import re
 import aiosqlite
@@ -299,6 +300,83 @@ async def init_db() -> None:
                 date     TEXT    NOT NULL,
                 score    INTEGER DEFAULT 0,
                 PRIMARY KEY (guild_id, user_id, date)
+            )
+        """)
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS game_market_trades (
+                id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id    INTEGER NOT NULL,
+                first_name TEXT    NOT NULL DEFAULT '',
+                stock_id   TEXT    NOT NULL,
+                action     TEXT    NOT NULL,
+                qty        INTEGER NOT NULL,
+                price      INTEGER NOT NULL,
+                created_at TEXT    NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS game_market_pressure (
+                stock_id TEXT NOT NULL,
+                date     TEXT NOT NULL,
+                net_qty  INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (stock_id, date)
+            )
+        """)
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS game_activity_feed (
+                id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id    INTEGER NOT NULL,
+                first_name TEXT    NOT NULL DEFAULT '',
+                event_type TEXT    NOT NULL,
+                text       TEXT    NOT NULL,
+                emoji      TEXT    NOT NULL DEFAULT '⚡',
+                created_at TEXT    NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS game_guild_wars (
+                id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                guild1_id  INTEGER NOT NULL,
+                guild2_id  INTEGER NOT NULL,
+                week_start TEXT    NOT NULL,
+                status     TEXT    NOT NULL DEFAULT 'active',
+                winner_id  INTEGER,
+                UNIQUE (guild1_id, guild2_id, week_start)
+            )
+        """)
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS game_raids (
+                id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                guild_id    INTEGER NOT NULL,
+                boss_name   TEXT    NOT NULL,
+                boss_emoji  TEXT    NOT NULL DEFAULT '👾',
+                total_hp    INTEGER NOT NULL,
+                current_hp  INTEGER NOT NULL,
+                ends_at     TEXT    NOT NULL,
+                status      TEXT    NOT NULL DEFAULT 'active',
+                reward_paid INTEGER NOT NULL DEFAULT 0
+            )
+        """)
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS game_raid_hits (
+                id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                raid_id    INTEGER NOT NULL,
+                user_id    INTEGER NOT NULL,
+                damage     INTEGER NOT NULL,
+                created_at TEXT    NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS game_auction_listings (
+                id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                seller_id   INTEGER NOT NULL,
+                seller_name TEXT    NOT NULL DEFAULT '',
+                stock_id    TEXT    NOT NULL,
+                qty         INTEGER NOT NULL,
+                price_each  INTEGER NOT NULL,
+                status      TEXT    NOT NULL DEFAULT 'active',
+                buyer_id    INTEGER,
+                created_at  TEXT    NOT NULL DEFAULT CURRENT_TIMESTAMP
             )
         """)
         for col in (
@@ -1833,6 +1911,392 @@ async def game_get_guild_daily_status(guild_id: int) -> dict:
             "bonus_paid": bool(row["bonus_paid"]),
             "member_count": member_count,
         }
+
+
+# ── Online Game — Live Market ─────────────────────────────────────────────────
+
+async def get_user_first_name(user_id: int) -> str:
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute("SELECT first_name FROM users WHERE telegram_id = ?", (user_id,))
+        row = await cur.fetchone()
+        return row[0] if row else f"Игрок {user_id}"
+
+
+async def game_record_trade(user_id: int, first_name: str, stock_id: str, action: str, qty: int, price: int) -> None:
+    today = date.today().isoformat()
+    net_delta = qty if action == "buy" else -qty
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            "INSERT INTO game_market_trades (user_id, first_name, stock_id, action, qty, price) VALUES (?, ?, ?, ?, ?, ?)",
+            (user_id, first_name, stock_id, action, qty, price),
+        )
+        await db.execute(
+            """INSERT INTO game_market_pressure (stock_id, date, net_qty) VALUES (?, ?, ?)
+               ON CONFLICT (stock_id, date) DO UPDATE SET net_qty = net_qty + excluded.net_qty""",
+            (stock_id, today, net_delta),
+        )
+        await db.commit()
+
+
+async def game_get_pressure_modifier(stock_id: str) -> float:
+    today = date.today().isoformat()
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute(
+            "SELECT net_qty FROM game_market_pressure WHERE stock_id = ? AND date = ?",
+            (stock_id, today),
+        )
+        row = await cur.fetchone()
+        if not row:
+            return 1.0
+        raw = row[0] * 0.003
+        clamped = max(-0.15, min(0.15, raw))
+        return round(1.0 + clamped, 4)
+
+
+async def game_add_activity(user_id: int, first_name: str, event_type: str, text: str, emoji: str) -> None:
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            "INSERT INTO game_activity_feed (user_id, first_name, event_type, text, emoji) VALUES (?, ?, ?, ?, ?)",
+            (user_id, first_name, event_type, text, emoji),
+        )
+        await db.execute(
+            "DELETE FROM game_activity_feed WHERE id NOT IN (SELECT id FROM game_activity_feed ORDER BY id DESC LIMIT 200)"
+        )
+        await db.commit()
+
+
+async def game_get_activity_feed(limit: int = 30) -> list[dict]:
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(
+            "SELECT * FROM game_activity_feed ORDER BY id DESC LIMIT ?", (limit,)
+        )
+        return [dict(r) for r in await cur.fetchall()]
+
+
+async def game_get_shareholders(stock_id: str) -> list[dict]:
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(
+            """SELECT lp.user_id, lp.shares, COALESCE(u.first_name, 'Игрок') AS first_name
+               FROM game_location_progress lp
+               LEFT JOIN users u ON u.telegram_id = lp.user_id
+               WHERE lp.location_id = ? AND lp.shares > 0
+               ORDER BY lp.shares DESC LIMIT 10""",
+            (stock_id,),
+        )
+        return [dict(r) for r in await cur.fetchall()]
+
+
+async def game_get_majority_holder(stock_id: str) -> int | None:
+    shareholders = await game_get_shareholders(stock_id)
+    if not shareholders:
+        return None
+    return shareholders[0]["user_id"]
+
+
+# ── Online Game — Guild Wars ──────────────────────────────────────────────────
+
+def _get_week_start() -> str:
+    today = date.today()
+    return (today - timedelta(days=today.weekday())).isoformat()
+
+
+async def _game_guild_xp_this_week(db, guild_id: int, week_start: str) -> int:
+    cur = await db.execute(
+        """SELECT COALESCE(SUM(w.xp_gained), 0)
+           FROM game_weekly_xp w
+           JOIN game_guild_members m ON m.user_id = w.user_id
+           WHERE m.guild_id = ? AND w.week_start = ?""",
+        (guild_id, week_start),
+    )
+    row = await cur.fetchone()
+    return row[0] if row else 0
+
+
+async def game_ensure_guild_wars(week_start: str) -> None:
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute(
+            "SELECT COUNT(*) FROM game_guild_wars WHERE week_start = ?", (week_start,)
+        )
+        if (await cur.fetchone())[0] > 0:
+            return
+        cur = await db.execute(
+            """SELECT g.id FROM game_guilds g
+               ORDER BY (SELECT COALESCE(SUM(p.xp),0) FROM game_players p
+                         JOIN game_guild_members m ON m.user_id = p.user_id
+                         WHERE m.guild_id = g.id) DESC"""
+        )
+        guilds = [r[0] for r in await cur.fetchall()]
+        for i in range(0, len(guilds) - 1, 2):
+            await db.execute(
+                "INSERT OR IGNORE INTO game_guild_wars (guild1_id, guild2_id, week_start) VALUES (?, ?, ?)",
+                (guilds[i], guilds[i + 1], week_start),
+            )
+        await db.commit()
+
+
+async def game_get_guild_war(guild_id: int) -> dict | None:
+    week_start = _get_week_start()
+    await game_ensure_guild_wars(week_start)
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(
+            """SELECT * FROM game_guild_wars
+               WHERE week_start = ? AND (guild1_id = ? OR guild2_id = ?)
+               LIMIT 1""",
+            (week_start, guild_id, guild_id),
+        )
+        row = await cur.fetchone()
+        if not row:
+            return None
+        war = dict(row)
+        war["guild1_xp"] = await _game_guild_xp_this_week(db, war["guild1_id"], week_start)
+        war["guild2_xp"] = await _game_guild_xp_this_week(db, war["guild2_id"], week_start)
+        for gid, prefix in ((war["guild1_id"], "guild1"), (war["guild2_id"], "guild2")):
+            cur2 = await db.execute("SELECT name, emoji FROM game_guilds WHERE id = ?", (gid,))
+            g = await cur2.fetchone()
+            war[f"{prefix}_name"] = g["name"] if g else "?"
+            war[f"{prefix}_emoji"] = g["emoji"] if g else "?"
+        war["my_guild_id"] = guild_id
+        war["week_start"] = week_start
+        return war
+
+
+# ── Online Game — Raids ───────────────────────────────────────────────────────
+
+RAID_BOSSES = [
+    {"name": "Инфляционный Дракон", "emoji": "🔥", "total_hp": 1000, "reward_coins": 500, "reward_xp": 200},
+    {"name": "Медвежий Рынок",      "emoji": "🐻", "total_hp": 800,  "reward_coins": 400, "reward_xp": 150},
+    {"name": "Крипто-Тайкун",       "emoji": "💰", "total_hp": 1200, "reward_coins": 600, "reward_xp": 250},
+    {"name": "Финансовая Акула",    "emoji": "🦈", "total_hp": 1500, "reward_coins": 750, "reward_xp": 300},
+    {"name": "Чёрный Лебедь",       "emoji": "🦢", "total_hp": 2000, "reward_coins": 1000,"reward_xp": 400},
+]
+_MAX_RAID_ATTACKS = 3
+
+
+async def game_get_active_raid(guild_id: int) -> dict | None:
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(
+            """SELECT * FROM game_raids
+               WHERE guild_id = ? AND status = 'active'
+                 AND datetime(ends_at) > datetime('now')
+               ORDER BY id DESC LIMIT 1""",
+            (guild_id,),
+        )
+        row = await cur.fetchone()
+        return dict(row) if row else None
+
+
+async def game_ensure_raid(guild_id: int) -> dict:
+    existing = await game_get_active_raid(guild_id)
+    if existing:
+        return existing
+    week_start = _get_week_start()
+    seed = f"raid:{guild_id}:{week_start}"
+    boss_idx = int(hashlib.sha256(seed.encode()).hexdigest()[:4], 16) % len(RAID_BOSSES)
+    boss = RAID_BOSSES[boss_idx]
+    ends_at = (datetime.utcnow() + timedelta(hours=48)).isoformat()
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        await db.execute(
+            """INSERT INTO game_raids (guild_id, boss_name, boss_emoji, total_hp, current_hp, ends_at)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            (guild_id, boss["name"], boss["emoji"], boss["total_hp"], boss["total_hp"], ends_at),
+        )
+        await db.commit()
+        cur = await db.execute(
+            "SELECT * FROM game_raids WHERE guild_id = ? ORDER BY id DESC LIMIT 1", (guild_id,)
+        )
+        return dict(await cur.fetchone())
+
+
+async def game_raid_attack(raid_id: int, user_id: int, damage: int) -> dict:
+    today = date.today().isoformat()
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(
+            "SELECT COUNT(*) FROM game_raid_hits WHERE raid_id = ? AND user_id = ? AND date(created_at) = ?",
+            (raid_id, user_id, today),
+        )
+        hits_today = (await cur.fetchone())[0]
+        if hits_today >= _MAX_RAID_ATTACKS:
+            return {"success": False, "reason": "daily_limit", "hits_today": hits_today}
+        cur = await db.execute(
+            "SELECT * FROM game_raids WHERE id = ? AND status = 'active'", (raid_id,)
+        )
+        raid_row = await cur.fetchone()
+        if not raid_row:
+            return {"success": False, "reason": "raid_over", "hits_today": hits_today}
+        raid = dict(raid_row)
+        new_hp = max(0, raid["current_hp"] - damage)
+        await db.execute(
+            "INSERT INTO game_raid_hits (raid_id, user_id, damage) VALUES (?, ?, ?)",
+            (raid_id, user_id, damage),
+        )
+        await db.execute("UPDATE game_raids SET current_hp = ? WHERE id = ?", (new_hp, raid_id))
+        reward_xp = reward_coins = 0
+        boss_killed = new_hp == 0
+        if boss_killed and not raid["reward_paid"]:
+            boss_data = next((b for b in RAID_BOSSES if b["name"] == raid["boss_name"]), None)
+            if boss_data:
+                reward_xp = boss_data["reward_xp"]
+                reward_coins = boss_data["reward_coins"]
+                cur = await db.execute(
+                    "SELECT user_id FROM game_guild_members WHERE guild_id = ?", (raid["guild_id"],)
+                )
+                for (m_uid,) in await cur.fetchall():
+                    await db.execute(
+                        "UPDATE game_players SET xp = xp + ?, coins = coins + ? WHERE user_id = ?",
+                        (reward_xp, reward_coins, m_uid),
+                    )
+            await db.execute("UPDATE game_raids SET status = 'completed', reward_paid = 1 WHERE id = ?", (raid_id,))
+        await db.commit()
+        return {
+            "success": True,
+            "damage": damage,
+            "new_hp": new_hp,
+            "total_hp": raid["total_hp"],
+            "hits_today": hits_today + 1,
+            "boss_killed": boss_killed,
+            "reward_xp": reward_xp,
+            "reward_coins": reward_coins,
+        }
+
+
+async def game_get_raid_status(guild_id: int) -> dict:
+    raid = await game_ensure_raid(guild_id)
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute(
+            "SELECT COALESCE(SUM(damage),0), COUNT(DISTINCT user_id) FROM game_raid_hits WHERE raid_id = ?",
+            (raid["id"],),
+        )
+        row = await cur.fetchone()
+    return {
+        **raid,
+        "total_damage": row[0],
+        "participants": row[1],
+        "hp_pct": round(raid["current_hp"] / raid["total_hp"] * 100, 1),
+    }
+
+
+async def game_get_raid_hits_today(raid_id: int, user_id: int) -> int:
+    today = date.today().isoformat()
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute(
+            "SELECT COUNT(*) FROM game_raid_hits WHERE raid_id = ? AND user_id = ? AND date(created_at) = ?",
+            (raid_id, user_id, today),
+        )
+        return (await cur.fetchone())[0]
+
+
+# ── Online Game — Auction ─────────────────────────────────────────────────────
+
+async def game_auction_list(seller_id: int, seller_name: str, stock_id: str, qty: int, price_each: int) -> dict | None:
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(
+            "SELECT shares FROM game_location_progress WHERE user_id = ? AND location_id = ?",
+            (seller_id, stock_id),
+        )
+        row = await cur.fetchone()
+        if not row or row["shares"] < qty:
+            return None
+        await db.execute(
+            "UPDATE game_location_progress SET shares = shares - ? WHERE user_id = ? AND location_id = ?",
+            (qty, seller_id, stock_id),
+        )
+        await db.execute(
+            "INSERT INTO game_auction_listings (seller_id, seller_name, stock_id, qty, price_each) VALUES (?, ?, ?, ?, ?)",
+            (seller_id, seller_name, stock_id, qty, price_each),
+        )
+        await db.commit()
+        cur = await db.execute(
+            "SELECT * FROM game_auction_listings WHERE seller_id = ? ORDER BY id DESC LIMIT 1", (seller_id,)
+        )
+        return dict(await cur.fetchone())
+
+
+async def game_auction_buy(listing_id: int, buyer_id: int, buyer_name: str) -> dict:
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(
+            "SELECT * FROM game_auction_listings WHERE id = ? AND status = 'active'", (listing_id,)
+        )
+        listing = await cur.fetchone()
+        if not listing:
+            return {"success": False, "reason": "not_found"}
+        listing = dict(listing)
+        if listing["seller_id"] == buyer_id:
+            return {"success": False, "reason": "own_listing"}
+        total_cost = listing["qty"] * listing["price_each"]
+        cur = await db.execute("SELECT coins FROM game_players WHERE user_id = ?", (buyer_id,))
+        buyer = await cur.fetchone()
+        if not buyer or buyer["coins"] < total_cost:
+            return {"success": False, "reason": "insufficient_coins"}
+        await db.execute(
+            "UPDATE game_players SET coins = coins - ? WHERE user_id = ?", (total_cost, buyer_id)
+        )
+        await db.execute(
+            "UPDATE game_players SET coins = coins + ? WHERE user_id = ?", (total_cost, listing["seller_id"])
+        )
+        await db.execute(
+            """INSERT INTO game_location_progress (user_id, location_id, shares)
+               VALUES (?, ?, ?)
+               ON CONFLICT (user_id, location_id) DO UPDATE SET shares = shares + excluded.shares""",
+            (buyer_id, listing["stock_id"], listing["qty"]),
+        )
+        await db.execute(
+            "UPDATE game_auction_listings SET status = 'sold', buyer_id = ? WHERE id = ?",
+            (buyer_id, listing_id),
+        )
+        await db.commit()
+        return {"success": True, "qty": listing["qty"], "total_cost": total_cost}
+
+
+async def game_auction_cancel(listing_id: int, seller_id: int) -> bool:
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(
+            "SELECT * FROM game_auction_listings WHERE id = ? AND seller_id = ? AND status = 'active'",
+            (listing_id, seller_id),
+        )
+        listing = await cur.fetchone()
+        if not listing:
+            return False
+        listing = dict(listing)
+        await db.execute(
+            """INSERT INTO game_location_progress (user_id, location_id, shares)
+               VALUES (?, ?, ?)
+               ON CONFLICT (user_id, location_id) DO UPDATE SET shares = shares + excluded.shares""",
+            (seller_id, listing["stock_id"], listing["qty"]),
+        )
+        await db.execute(
+            "UPDATE game_auction_listings SET status = 'cancelled' WHERE id = ?", (listing_id,)
+        )
+        await db.commit()
+        return True
+
+
+async def game_auction_get_listings(stock_id: str | None = None, seller_id: int | None = None) -> list[dict]:
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        if stock_id:
+            cur = await db.execute(
+                "SELECT * FROM game_auction_listings WHERE status = 'active' AND stock_id = ? ORDER BY price_each ASC LIMIT 50",
+                (stock_id,),
+            )
+        elif seller_id:
+            cur = await db.execute(
+                "SELECT * FROM game_auction_listings WHERE seller_id = ? ORDER BY id DESC LIMIT 20",
+                (seller_id,),
+            )
+        else:
+            cur = await db.execute(
+                "SELECT * FROM game_auction_listings WHERE status = 'active' ORDER BY id DESC LIMIT 50"
+            )
+        return [dict(r) for r in await cur.fetchall()]
 
 
 async def get_teacher_files(user_id: int | None = None, limit: int = 30) -> list[dict]:

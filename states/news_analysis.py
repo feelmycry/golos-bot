@@ -6,3 +6,4 @@ class NewsAnalysis(StatesGroup):
     choosing_product = State()
     choosing_input_mode = State()
     waiting_news = State()
+    waiting_photo = State()

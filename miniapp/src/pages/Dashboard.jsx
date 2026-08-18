@@ -30,6 +30,7 @@ export default function Dashboard() {
   const { data: openDuels } = useApi("/api/duel/open");
   const { data: window_ } = useApi("/api/market/window");
   const { data: income } = useApi("/api/map/income");
+  const { data: feed } = useApi("/api/market/feed");
 
   if (meLoading || dailyLoading) return <div className="page" style={{ textAlign: "center", paddingTop: 40 }}>⏳</div>;
   if (!me) return (
@@ -120,6 +121,19 @@ export default function Dashboard() {
             <div key={ev.id} style={{ display: "flex", alignItems: "flex-start", gap: 8, marginBottom: 6 }}>
               <span style={{ fontSize: 18 }}>{ev.emoji}</span>
               <div style={{ fontSize: 13, color: "var(--text)" }}>{ev.text}</div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Activity feed (last 5) */}
+      {feed && feed.length > 0 && (
+        <div className="card" style={{ marginBottom: 12 }}>
+          <div style={{ fontWeight: 600, marginBottom: 8 }}>📡 Лента активности</div>
+          {feed.slice(0, 5).map((item) => (
+            <div key={item.id} style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 6 }}>
+              <span style={{ fontSize: 16 }}>{item.emoji}</span>
+              <div style={{ fontSize: 12, color: "var(--text)", flex: 1 }}>{item.text}</div>
             </div>
           ))}
         </div>

@@ -19,6 +19,13 @@ from services.db import (
     game_submit_guild_daily,
     game_get_guild_daily_status,
     game_update_player,
+    game_get_guild_war,
+    game_get_raid_status,
+    game_raid_attack,
+    game_get_raid_hits_today,
+    game_add_activity,
+    get_user_first_name,
+    _MAX_RAID_ATTACKS,
 )
 
 router = APIRouter()
@@ -159,3 +166,51 @@ async def submit_guild_daily(body: GuildDailySubmitRequest, request: Request, us
         "member_count": status["member_count"],
         "bonus_paid": status["bonus_paid"],
     }
+
+
+@router.get("/api/guilds/war")
+async def get_guild_war(request: Request, user_id: int = Depends(get_current_user)):
+    guild = await game_get_my_guild(user_id)
+    if not guild:
+        raise HTTPException(400, "Вы не в гильдии")
+    war = await game_get_guild_war(guild["id"])
+    if not war:
+        return {"war": None, "message": "Нет активной войны на этой неделе"}
+    return {"war": war}
+
+
+@router.get("/api/guilds/raid")
+async def get_guild_raid(request: Request, user_id: int = Depends(get_current_user)):
+    guild = await game_get_my_guild(user_id)
+    if not guild:
+        raise HTTPException(400, "Вы не в гильдии")
+    raid = await game_get_raid_status(guild["id"])
+    hits_today = await game_get_raid_hits_today(raid["id"], user_id)
+    return {**raid, "my_hits_today": hits_today, "max_attacks": _MAX_RAID_ATTACKS}
+
+
+class RaidAttackRequest(BaseModel):
+    raid_id: int
+
+
+@router.post("/api/guilds/raid/attack")
+async def attack_raid(body: RaidAttackRequest, request: Request, user_id: int = Depends(get_current_user)):
+    guild = await game_get_my_guild(user_id)
+    if not guild:
+        raise HTTPException(400, "Вы не в гильдии")
+    from services.db import game_get_or_create_player
+    player = await game_get_or_create_player(user_id)
+    level = max(1, player["xp"] // 100)
+    import random as _random
+    damage = _random.randint(20 + level, 50 + level * 2)
+    result = await game_raid_attack(body.raid_id, user_id, damage)
+    if result.get("success") and result.get("boss_killed"):
+        first_name = await get_user_first_name(user_id)
+        from services.db import game_ensure_raid as _ger
+        raid_status = await game_get_raid_status(guild["id"])
+        await game_add_activity(
+            user_id, first_name, "raid",
+            f"Гильдия {guild['emoji']} {guild['name']} победила {raid_status['boss_emoji']} {raid_status['boss_name']}!",
+            "⚔️",
+        )
+    return result

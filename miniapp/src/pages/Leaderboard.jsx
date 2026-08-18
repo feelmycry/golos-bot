@@ -141,6 +141,124 @@ function Rankings() {
   );
 }
 
+function GuildWar() {
+  const { data, loading } = useApi("/api/guilds/war");
+  if (loading) return <div style={{ textAlign: "center", paddingTop: 10 }}>⏳</div>;
+  const war = data?.war;
+  if (!war) return (
+    <div className="card" style={{ textAlign: "center", color: "var(--hint)" }}>
+      {data?.message || "Нет активной войны"}
+    </div>
+  );
+  const isGuild1 = war.my_guild_id === war.guild1_id;
+  const myXP = isGuild1 ? war.guild1_xp : war.guild2_xp;
+  const oppXP = isGuild1 ? war.guild2_xp : war.guild1_xp;
+  const myName = isGuild1 ? `${war.guild1_emoji} ${war.guild1_name}` : `${war.guild2_emoji} ${war.guild2_name}`;
+  const oppName = isGuild1 ? `${war.guild2_emoji} ${war.guild2_name}` : `${war.guild1_emoji} ${war.guild1_name}`;
+  const total = myXP + oppXP || 1;
+  const myPct = Math.round(myXP / total * 100);
+  return (
+    <div className="card" style={{ marginBottom: 12 }}>
+      <div style={{ fontWeight: 700, marginBottom: 8 }}>⚔️ Война гильдий — неделя {war.week_start}</div>
+      <div style={{ marginBottom: 10 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 4 }}>
+          <span style={{ fontWeight: 600 }}>{myName}</span>
+          <span style={{ fontWeight: 600 }}>{oppName}</span>
+        </div>
+        <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13, marginBottom: 6 }}>
+          <span style={{ color: "var(--btn)" }}>{myXP.toLocaleString()} XP</span>
+          <span style={{ color: "var(--hint)" }}>vs</span>
+          <span style={{ color: "#ff3b30" }}>{oppXP.toLocaleString()} XP</span>
+        </div>
+        <div style={{ height: 8, borderRadius: 4, background: "var(--secondary)", overflow: "hidden" }}>
+          <div style={{ height: "100%", width: `${myPct}%`, background: "var(--btn)", borderRadius: 4, transition: "width 0.3s" }} />
+        </div>
+        <div style={{ fontSize: 11, color: "var(--hint)", marginTop: 4 }}>
+          {myXP > oppXP ? "🟢 Ваша гильдия ведёт!" : myXP === oppXP ? "🟡 Ничья" : "🔴 Соперник ведёт"}
+        </div>
+      </div>
+      <div style={{ fontSize: 12, color: "var(--hint)" }}>XP считается за текущую неделю. Победитель получит бонус в воскресенье.</div>
+    </div>
+  );
+}
+
+function GuildRaid() {
+  const { data, loading, refetch } = useApi("/api/guilds/raid");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState("");
+
+  async function attack() {
+    if (busy || !data) return;
+    setBusy(true);
+    setMsg("");
+    try {
+      const res = await apiFetch("/api/guilds/raid/attack", {
+        method: "POST",
+        body: JSON.stringify({ raid_id: data.id }),
+      });
+      if (res.success) {
+        const dmg = res.damage;
+        setMsg(res.boss_killed
+          ? `💥 Босс повержен! +${res.reward_coins} ИР, +${res.reward_xp} XP всем!`
+          : `⚔️ Удар ${dmg} урона! HP: ${res.new_hp}/${res.total_hp}`
+        );
+        refetch();
+      } else {
+        const msgs = { daily_limit: "Лимит атак на сегодня исчерпан", raid_over: "Рейд завершён" };
+        setMsg(msgs[res.reason] || "Ошибка");
+      }
+    } catch (e) {
+      setMsg(e.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (loading) return <div style={{ textAlign: "center", paddingTop: 10 }}>⏳</div>;
+  if (!data) return null;
+
+  const hpPct = data.current_hp > 0 ? Math.round(data.current_hp / data.total_hp * 100) : 0;
+  const hpColor = hpPct > 50 ? "#ff3b30" : hpPct > 25 ? "#ff9500" : "#4cd964";
+  const attacksLeft = (data.max_attacks || 3) - (data.my_hits_today || 0);
+
+  return (
+    <div className="card" style={{ marginBottom: 12 }}>
+      <div style={{ fontWeight: 700, marginBottom: 8 }}>
+        {data.boss_emoji} Рейд: {data.boss_name}
+      </div>
+      <div style={{ marginBottom: 10 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13, marginBottom: 4 }}>
+          <span>HP Босса</span>
+          <span style={{ fontWeight: 600 }}>{data.current_hp?.toLocaleString()}/{data.total_hp?.toLocaleString()}</span>
+        </div>
+        <div style={{ height: 12, borderRadius: 6, background: "var(--secondary)", overflow: "hidden" }}>
+          <div style={{ height: "100%", width: `${hpPct}%`, background: hpColor, borderRadius: 6, transition: "width 0.3s" }} />
+        </div>
+        <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, color: "var(--hint)", marginTop: 4 }}>
+          <span>Участников: {data.participants}</span>
+          <span>Нанесено урона: {data.total_damage?.toLocaleString()}</span>
+        </div>
+      </div>
+      {data.status === "active" ? (
+        <>
+          <div style={{ fontSize: 12, color: "var(--hint)", marginBottom: 8 }}>
+            Атак сегодня: {data.my_hits_today || 0}/{data.max_attacks || 3}
+          </div>
+          <button className="btn" style={{ width: "100%" }}
+            disabled={busy || attacksLeft <= 0 || data.current_hp === 0}
+            onClick={attack}>
+            {busy ? "…" : attacksLeft > 0 ? `⚔️ Атаковать (${attacksLeft} осталось)` : "Лимит атак исчерпан"}
+          </button>
+        </>
+      ) : (
+        <div style={{ textAlign: "center", color: "#4cd964", fontWeight: 600 }}>✅ Босс повержен!</div>
+      )}
+      {msg && <div style={{ marginTop: 8, textAlign: "center", fontSize: 13,
+        color: msg.includes("!") ? "#4cd964" : "#ff9500" }}>{msg}</div>}
+    </div>
+  );
+}
+
 function GuildManagement() {
   const { data: guildData, loading, refetch } = useApi("/api/guilds");
   const { data: myGuildData, refetch: refetchMy } = useApi("/api/guilds/my");
@@ -205,6 +323,24 @@ function GuildManagement() {
     );
   }
 
+  if (view === "war") {
+    return (
+      <div>
+        <button onClick={() => setView("list")} style={{ background: "none", border: "none", color: "var(--btn)", fontSize: 16, cursor: "pointer", marginBottom: 12 }}>← Гильдии</button>
+        <GuildWar />
+      </div>
+    );
+  }
+
+  if (view === "raid") {
+    return (
+      <div>
+        <button onClick={() => setView("list")} style={{ background: "none", border: "none", color: "var(--btn)", fontSize: 16, cursor: "pointer", marginBottom: 12 }}>← Гильдии</button>
+        <GuildRaid />
+      </div>
+    );
+  }
+
   if (view === "create") {
     return (
       <div>
@@ -247,11 +383,23 @@ function GuildManagement() {
               Выйти
             </button>
           </div>
-          <button onClick={() => setView("daily")}
-            style={{ marginTop: 10, width: "100%", padding: "8px", borderRadius: 8, border: "none",
-              background: "rgba(255,214,10,0.15)", color: "#8a6400", fontWeight: 600, cursor: "pointer", fontSize: 13 }}>
-            🎯 Вызов дня
-          </button>
+          <div style={{ display: "flex", gap: 6, marginTop: 10 }}>
+            <button onClick={() => setView("daily")}
+              style={{ flex: 1, padding: "8px", borderRadius: 8, border: "none",
+                background: "rgba(255,214,10,0.15)", color: "#8a6400", fontWeight: 600, cursor: "pointer", fontSize: 12 }}>
+              🎯 Вызов дня
+            </button>
+            <button onClick={() => setView("war")}
+              style={{ flex: 1, padding: "8px", borderRadius: 8, border: "none",
+                background: "rgba(255,59,48,0.12)", color: "#cc2200", fontWeight: 600, cursor: "pointer", fontSize: 12 }}>
+              ⚔️ Война
+            </button>
+            <button onClick={() => setView("raid")}
+              style={{ flex: 1, padding: "8px", borderRadius: 8, border: "none",
+                background: "rgba(100,200,255,0.12)", color: "#0077aa", fontWeight: 600, cursor: "pointer", fontSize: 12 }}>
+              👾 Рейд
+            </button>
+          </div>
           {myGuildData?.members?.length > 0 && (
             <div style={{ marginTop: 10 }}>
               <div style={{ fontWeight: 600, fontSize: 13, marginBottom: 6 }}>Участники</div>

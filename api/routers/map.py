@@ -23,6 +23,9 @@ from services.db import (
     game_apply_legendary_penalty,
     game_get_energy,
     game_use_energy,
+    game_get_majority_holder,
+    game_add_activity,
+    get_user_first_name,
 )
 
 router = APIRouter()
@@ -88,6 +91,8 @@ async def get_map(request: Request, user_id: int = Depends(get_current_user)):
         quests = loc.get("quests", [])
         done = sum(1 for q in quests if q["id"] in completed)
         amount = _collect_amount(loc, loc_progress, loc_id)
+        majority_holder = await game_get_majority_holder(loc_id)
+        is_majority = majority_holder == user_id
         result.append({
             "id": loc_id,
             "name": loc["name"],
@@ -104,6 +109,7 @@ async def get_map(request: Request, user_id: int = Depends(get_current_user)):
             "can_collect": amount > 0,
             "collect_amount": amount,
             "time_until_cap_seconds": _cap_seconds(loc_progress, loc_id),
+            "is_majority_holder": is_majority,
         })
 
     for fl in FUTURE_LOCATIONS:
@@ -265,7 +271,21 @@ async def collect_income(loc_id: str, request: Request, user_id: int = Depends(g
     if amount <= 0:
         return {"collected": 0, "message": "Нечего собирать"}
 
+    majority_holder = await game_get_majority_holder(loc_id)
+    is_majority = majority_holder == user_id
+    if is_majority:
+        amount = int(amount * 1.2)
+
     await game_collect_income(user_id, loc_id, amount)
+
+    if is_majority:
+        first_name = await get_user_first_name(user_id)
+        cfg_name = all_locs[loc_id].get("name", loc_id)
+        await game_add_activity(
+            user_id, first_name, "majority",
+            f"{first_name} — мажоритарий {cfg_name}, собрал доход +20%",
+            "👑",
+        )
 
     today_str = date.today().isoformat()
     for tid, task in DAILY_TASKS.items():

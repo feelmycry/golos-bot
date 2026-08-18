@@ -11,6 +11,7 @@ from api.routers import shop as shop_router
 from api.routers import scenarios as scenarios_router
 from api.routers import guilds as guilds_router
 from api.routers import duel as duel_router
+from api.routers import auction as auction_router
 
 app = FastAPI(title="Golos Game API")
 
@@ -31,6 +32,7 @@ app.include_router(shop_router.router)
 app.include_router(scenarios_router.router)
 app.include_router(guilds_router.router)
 app.include_router(duel_router.router)
+app.include_router(auction_router.router)
 
 
 @app.get("/api/health")
