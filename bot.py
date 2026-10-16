@@ -41,6 +41,7 @@ async def main():
     dp.message.middleware(SubscriptionMiddleware())
     dp.callback_query.middleware(SubscriptionMiddleware())
     dp.callback_query.middleware(ActivityLogMiddleware())
+    dp.message.outer_middleware(ActivityLogMiddleware())
 
     dp.include_router(payment.router)
     dp.include_router(support.router)
