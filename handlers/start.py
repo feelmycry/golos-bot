@@ -1,12 +1,13 @@
 from aiogram import Router, F
-from aiogram.types import Message, CallbackQuery, WebAppInfo, ReplyKeyboardMarkup, KeyboardButton
+from aiogram.types import Message, CallbackQuery, ReplyKeyboardMarkup, KeyboardButton
 from aiogram.filters import CommandStart, Command, CommandObject
 from aiogram.fsm.context import FSMContext
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
-from config import MINIAPP_URL, ADMIN_IDS
-from services.db import upsert_user, get_user_stats, get_user_session_detail, game_link_mentor
-from services.miniapp_auth import create_token
+from config import ADMIN_IDS
+from handlers.common import reset_state
+from handlers.game_app import game_button, send_game_entry
+from services.db import upsert_user, get_user_stats, get_user_session_detail
 from services.subscription import create_referral, is_subscribed
 
 router = Router()
@@ -25,6 +26,7 @@ _STAGE_LABELS = {
     "objections": "Возражения",
     "closing": "Закрытие сделки",
     "full": "Полная встреча",
+    "reverse": "Я — клиент",
 }
 
 
@@ -40,6 +42,8 @@ def _bank_kb():
 
 _REPLY_TEXTS = {
     "🎯 Тренировка",
+    "🔄 Я — клиент",
+    "📦 Продукты",
     "📰 Анализ новостей",
     "📈 Анализ акций",
     "📚 Обучение",
@@ -53,15 +57,21 @@ _REPLY_TEXTS = {
 }
 
 
-def _reply_kb() -> ReplyKeyboardMarkup:
+_HIDDEN_TEXTS = {"🗂 База знаний", "👶 Для детей"}
+
+
+def _reply_kb(user_id: int = 0) -> ReplyKeyboardMarkup:
+    # «База знаний» и «Для детей» скрыты из общего доступа: разделы ещё не готовы
+    hidden = [[KeyboardButton(text="🗂 База знаний"), KeyboardButton(text="👶 Для детей")]]
     return ReplyKeyboardMarkup(
         keyboard=[
-            [KeyboardButton(text="🎯 Тренировка"),   KeyboardButton(text="📰 Анализ новостей")],
-            [KeyboardButton(text="📈 Анализ акций"), KeyboardButton(text="📚 Обучение")],
+            [KeyboardButton(text="🎯 Тренировка"),   KeyboardButton(text="🔄 Я — клиент")],
+            [KeyboardButton(text="📦 Продукты"),     KeyboardButton(text="📚 Обучение")],
+            [KeyboardButton(text="📰 Анализ новостей"), KeyboardButton(text="📈 Анализ акций")],
             [KeyboardButton(text="👨‍🏫 Учитель"),      KeyboardButton(text="🎮 Игра")],
-            [KeyboardButton(text="🗂 База знаний"),  KeyboardButton(text="📖 Литература"), KeyboardButton(text="👶 Для детей")],
-            [KeyboardButton(text="💳 Оплатить"),     KeyboardButton(text="🆘 Поддержка")],
-        ],
+            [KeyboardButton(text="📖 Литература"),   KeyboardButton(text="💳 Оплатить")],
+            [KeyboardButton(text="🆘 Поддержка")],
+        ] + (hidden if user_id in ADMIN_IDS else []),
         resize_keyboard=True,
         input_field_placeholder="Выберите раздел или задайте вопрос...",
     )
@@ -79,23 +89,23 @@ def _segment_kb(bank: str):
 _BANK_NAMES = {"sber": "Сбер", "alpha": "Альфа", "vtb": "ВТБ", "gpb": "ГПБ"}
 
 
-def _main_kb(user_id: int = 0, miniapp_token: str = ""):
+def _main_kb(user_id: int):
     b = InlineKeyboardBuilder()
     b.button(text="❓ Как пользоваться ботом", callback_data="help:guide")
     b.button(text="🎯 Тренировка", callback_data="start_training")
+    b.button(text="🔄 Я — клиент (бот играет сотрудника)", callback_data="rev:menu")
+    b.button(text="📦 Продукты", callback_data="prod:menu")
     b.button(text="📰 Анализ новостей", callback_data="news:menu")
     b.button(text="📈 Анализ акций", callback_data="stock:start")
     b.button(text="📚 Обучение", callback_data="learning:menu")
     b.button(text="👨‍🏫 Учитель", callback_data="teacher:start")
-    b.button(text="🎮 Игра", callback_data="game:open")
-    b.button(text="🗂 База знаний", callback_data="kb:menu")
+    b.add(game_button(user_id))
     b.button(text="💳 Оплатить бота", callback_data="pay:menu")
     b.button(text="🆘 Поддержка", callback_data="support:menu")
     b.button(text="📚 Литература", callback_data="lit:menu")
-    b.button(text="👶 Инвестиции для детей", callback_data="kids:menu")
-    if MINIAPP_URL and user_id in ADMIN_IDS:
-        url = f"{MINIAPP_URL}?t={miniapp_token}" if miniapp_token else MINIAPP_URL
-        b.button(text="🎮 Играть", web_app=WebAppInfo(url=url))
+    if user_id in ADMIN_IDS:
+        b.button(text="🗂 База знаний", callback_data="kb:menu")
+        b.button(text="👶 Инвестиции для детей", callback_data="kids:menu")
     b.adjust(1)
     return b.as_markup()
 
@@ -134,86 +144,13 @@ async def cmd_start(message: Message, state: FSMContext, command: CommandObject 
                     pass
         # fall through to normal start menu
 
-    elif args and args.startswith("duel_"):
-        try:
-            duel_id = int(args[5:])
-        except ValueError:
-            duel_id = None
-        if duel_id:
-            import json as _json
-            from services.db import game_join_duel, game_get_duel
-            joined = await game_join_duel(duel_id, message.from_user.id)
-            if joined:
-                duel = await game_get_duel(duel_id)
-                questions = _json.loads(duel["questions_json"])
-                await state.update_data(
-                    duel_id=duel_id, duel_questions=questions, duel_idx=0, duel_score=0,
-                    is_opponent=True,
-                )
-                from handlers.game import _send_duel_question
-                await _send_duel_question(message, state, questions, 0, edit=False)
-                return
-            else:
-                await message.answer("❌ Дуэль не найдена или уже начата.")
-                # fall through to normal start
-
-    elif args and args.startswith("mentor_"):
-        try:
-            mentor_id = int(args[7:])
-        except ValueError:
-            mentor_id = None
-        if mentor_id is None:
-            await message.answer("❌ Неверная ссылка наставника.")
-            # fall through to normal start
-        if mentor_id:
-            linked = await game_link_mentor(mentor_id, message.from_user.id)
-            if linked:
-                await message.answer(
-                    f"👨‍🏫 Наставник привязан! Теперь когда ты отвечаешь верно — наставник получает бонус XP.",
-                    parse_mode="HTML",
-                )
-                try:
-                    await message.bot.send_message(
-                        mentor_id,
-                        f"🎉 {message.from_user.first_name or 'Новый игрок'} принял твоё наставничество!"
-                    )
-                except Exception:
-                    pass
-            else:
-                await message.answer("❌ Ссылка недействительна или ты уже привязан к наставнику.")
-        # fall through to normal start menu
-
-    elif args and args.startswith("coop_"):
-        try:
-            session_id = int(args[5:])
-        except ValueError:
-            session_id = None
-        if session_id:
-            from services.db import game_join_coop, game_get_coop
-            import json as _json
-            joined = await game_join_coop(session_id, message.from_user.id)
-            if joined:
-                sess = await game_get_coop(session_id)
-                quest = _json.loads(sess["quest_json"])
-                b_coop = InlineKeyboardBuilder()
-                b_coop.button(text="▶️ Ответить", callback_data=f"game:coop_answer:{session_id}")
-                b_coop.adjust(1)
-                await message.answer(
-                    f"🤝 <b>Совместный квест!</b>\n\n<b>{quest['question']}</b>\n\nНажми чтобы ответить:",
-                    parse_mode="HTML", reply_markup=b_coop.as_markup(),
-                )
-                # Notify initiator
-                try:
-                    await message.bot.send_message(
-                        sess["initiator_id"],
-                        f"🤝 {message.from_user.first_name or 'Партнёр'} принял совместный квест! Отвечай!"
-                    )
-                except Exception:
-                    pass
-                return
-            else:
-                await message.answer("❌ Сессия не найдена или уже начата.")
-        # fall through to normal start menu
+    elif args and args.startswith(("duel_", "mentor_", "coop_")):
+        # Приглашения из старой текстовой игры
+        await send_game_entry(
+            message, message.from_user.id,
+            prefix="Это приглашение больше не действует: игра переехала в приложение.\n\n",
+        )
+        return
 
     name = message.from_user.first_name or "Коллега"
     await message.answer(
@@ -244,7 +181,7 @@ async def cmd_menu(message: Message, state: FSMContext):
         await message.answer(
             f"≡ <b>Меню</b> · {bank_name} · {segment_name} сегмент",
             parse_mode="HTML",
-            reply_markup=_reply_kb(),
+            reply_markup=_reply_kb(message.from_user.id),
         )
     else:
         await message.answer("🏦 Сначала выберите банк:", reply_markup=_bank_kb())
@@ -339,49 +276,8 @@ async def handle_reply_menu(message: Message, state: FSMContext):
         )
 
     elif "Игра" in t:
-        from handlers.game import (
-            game_get_or_create_player, game_update_streak, game_set_onboarded,
-            parse_level, xp_bar, LEVEL_UNLOCKS, streak_label, _get_today_events,
-            _game_main_kb, _HOWTOPLAY_TEXT,
-        )
-        await state.clear()
-        player = await game_get_or_create_player(message.from_user.id)
-        if not player.get("onboarded", 1):
-            await game_set_onboarded(message.from_user.id)
-            b = InlineKeyboardBuilder()
-            b.button(text="🚀 Начать играть!", callback_data="game:open")
-            b.adjust(1)
-            await message.answer(_HOWTOPLAY_TEXT, parse_mode="HTML", reply_markup=b.as_markup())
-            return
-        streak = await game_update_streak(message.from_user.id)
-        level, xp_in, xp_need = parse_level(player["xp"])
-        bar = xp_bar(xp_in, xp_need)
-        unlock = LEVEL_UNLOCKS.get(level, "")
-        unlock_line = f"\n🎁 <b>{unlock}</b>" if unlock else ""
-        hints = player.get("hint_charges", 0)
-        boosts = player.get("xp_boost_charges", 0)
-        inv_line = ""
-        if hints or boosts:
-            parts = []
-            if hints:
-                parts.append(f"💡 Подсказок: {hints}")
-            if boosts:
-                parts.append(f"⚡ Бустов XP: {boosts}")
-            inv_line = "\n" + " · ".join(parts)
-        events = _get_today_events()
-        events_line = "\n".join(f"  {ev['emoji']} {ev['text']}" for ev in events)
-        text = (
-            f"🎮 <b>ИНВЕСТОР: ВОСХОЖДЕНИЕ</b>\n"
-            f"<i>Стань легендой фондового рынка России</i>\n\n"
-            f"🎖️ Уровень <b>{level}</b> | XP: {xp_in}/{xp_need}\n"
-            f"[{bar}]{unlock_line}\n"
-            f"💰 ИнвестРубли: <b>{player['coins']:,}</b>"
-            f"{streak_label(streak)}"
-            f"{inv_line}\n\n"
-            f"📰 <b>События дня:</b>\n{events_line}\n\n"
-            f"Выбери действие:"
-        )
-        await message.answer(text, parse_mode="HTML", reply_markup=_game_main_kb())
+        await reset_state(state)
+        await send_game_entry(message, message.from_user.id)
 
     elif "Оплатить" in t:
         from handlers.payment import _show_pay_menu
@@ -394,6 +290,20 @@ async def handle_reply_menu(message: Message, state: FSMContext):
             "🆘 <b>Поддержка</b>\n\nВыберите тему обращения:",
             parse_mode="HTML",
             reply_markup=_support_menu_kb(),
+        )
+
+    elif "Я — клиент" in t:
+        from handlers.reverse import open_menu
+        await open_menu(message, state, message.from_user.id, edit=False)
+
+    elif "Продукты" in t:
+        from handlers.products import open_menu
+        await open_menu(message, state, message.from_user.id, edit=False)
+
+    elif t in _HIDDEN_TEXTS and message.from_user.id not in ADMIN_IDS:
+        # Нажали на старой клавиатуре — заодно обновляем её
+        await message.answer(
+            "Этот раздел сейчас недоступен. Обновил ваше меню 👇", reply_markup=_reply_kb(),
         )
 
     elif "База знаний" in t:
@@ -433,8 +343,7 @@ async def cmd_cancel(message: Message, state: FSMContext):
     await state.clear()
     if bank:
         await state.update_data(bank=bank, segment=segment)
-    token = create_token(message.from_user.id)
-    await message.answer("Сессия сброшена. Выберите действие:", reply_markup=_main_kb(message.from_user.id, token or ""))
+    await message.answer("Сессия сброшена. Выберите действие:", reply_markup=_main_kb(message.from_user.id))
 
 
 @router.callback_query(F.data == "role:employee")
@@ -474,15 +383,14 @@ async def segment_select(callback: CallbackQuery, state: FSMContext):
     segment_name = "Массовый" if segment == "mass" else "Премиальный"
     await state.update_data(bank=bank, segment=segment)
     await callback.answer()
-    token = create_token(callback.from_user.id)
     await callback.message.edit_text(
         f"✅ <b>{bank_name} · {segment_name} сегмент</b>\n\nВыберите раздел:",
         parse_mode="HTML",
-        reply_markup=_main_kb(callback.from_user.id, token or ""),
+        reply_markup=_main_kb(callback.from_user.id),
     )
     await callback.message.answer(
         "Разделы также доступны через кнопки меню 👇",
-        reply_markup=_reply_kb(),
+        reply_markup=_reply_kb(callback.from_user.id),
     )
 
 
@@ -495,10 +403,9 @@ async def back_to_menu(callback: CallbackQuery, state: FSMContext):
     if bank:
         await state.update_data(bank=bank, segment=segment)
     name = callback.from_user.first_name or "Коллега"
-    token = create_token(callback.from_user.id)
     await callback.message.edit_text(
         f"Привет, {name}! Выберите действие:",
-        reply_markup=_main_kb(callback.from_user.id, token or ""),
+        reply_markup=_main_kb(callback.from_user.id),
     )
     await callback.answer()
 
@@ -507,7 +414,6 @@ async def back_to_menu(callback: CallbackQuery, state: FSMContext):
 async def check_subscription(callback: CallbackQuery, state: FSMContext):
     await state.clear()
     name = callback.from_user.first_name or "Коллега"
-    token = create_token(callback.from_user.id)
     await callback.message.edit_text(
         f"✅ Подписка подтверждена! Добро пожаловать, {name}!\n\n"
         f"Это тренажёр по продажам инвестиционных продуктов и помощник по анализу новостей.\n\n"
@@ -515,7 +421,7 @@ async def check_subscription(callback: CallbackQuery, state: FSMContext):
         f"• НСЖ\n• ПДС\n• ОПИФ\n• ОМС\n• Стратегии автоследования\n\n"
         f"Отвечай <b>голосовыми сообщениями</b> — я распознаю, проанализирую и отвечу как настоящий клиент.",
         parse_mode="HTML",
-        reply_markup=_main_kb(callback.from_user.id, token or ""),
+        reply_markup=_main_kb(callback.from_user.id),
     )
     await callback.answer("✅ Добро пожаловать!")
 
@@ -530,6 +436,14 @@ async def show_help_guide(callback: CallbackQuery):
         "Симулятор диалога с клиентом. Выберите тип операции, режим, продукт и уровень сложности — "
         "и отвечайте голосовыми сообщениями. Бот распознаёт речь, анализирует ответ "
         "и реагирует как настоящий клиент. В конце — оценка и обратная связь тренера.\n\n"
+
+        "🔄 <b>Я — клиент</b>\n"
+        "Роли меняются: вы играете клиента, а бот показывает, как отвечает опытный сотрудник. "
+        "Можно спросить, почему он ответил именно так, и забрать удачные фразы.\n\n"
+
+        "📦 <b>Продукты</b>\n"
+        "Как работает каждый продукт: суть, пример в цифрах, кому подходит, риски и речь на 30 секунд. "
+        "В конце — короткий тест. Можно задать вопрос.\n\n"
 
         "📰 <b>Анализ новостей</b>\n"
         "Загружает актуальные финансовые новости и с помощью AI объясняет, "
@@ -557,8 +471,8 @@ async def show_help_guide(callback: CallbackQuery):
         "Принимает файлы (PDF, Excel, Word, PPTX) и ссылки на статьи для анализа.\n\n"
 
         "🎮 <b>Игра</b>\n"
-        "Обучающая RPG-игра: выполняйте задания, собирайте пассивный доход, "
-        "участвуйте в дуэлях и командных квестах, занимайте места в лиге.\n\n"
+        "Открывается прямо в Telegram. Выполняйте задания, собирайте пассивный доход, "
+        "участвуйте в дуэлях и гильдиях, поднимайтесь в рейтинге.\n\n"
 
         "💳 <b>Оплатить бота</b>\n"
         "Управляйте доступом: оплатите тренировки, уровни обучения или анализ акций. "
@@ -580,6 +494,9 @@ async def learning_stub(callback: CallbackQuery):
 
 @router.callback_query(F.data == "kb:menu")
 async def kb_menu(callback: CallbackQuery):
+    if callback.from_user.id not in ADMIN_IDS:
+        await callback.answer("Этот раздел сейчас недоступен.", show_alert=True)
+        return
     await callback.answer(
         "🚧 База знаний в разработке.\n\nСкоро здесь появятся материалы по действующим продуктам.",
         show_alert=True,
@@ -588,6 +505,9 @@ async def kb_menu(callback: CallbackQuery):
 
 @router.callback_query(F.data == "kids:menu")
 async def kids_menu(callback: CallbackQuery):
+    if callback.from_user.id not in ADMIN_IDS:
+        await callback.answer("Этот раздел сейчас недоступен.", show_alert=True)
+        return
     await callback.answer(
         "🚧 Инвестиции для детей — раздел в разработке.\n\nСкоро появится!",
         show_alert=True,

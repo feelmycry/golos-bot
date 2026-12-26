@@ -484,3 +484,58 @@ async def teacher_chat_with_pdf(history: list, pdf_bytes: bytes, filename: str, 
         messages=messages[-30:],
     )
     return response.content[0].text.strip()
+
+
+# ── «Я — клиент» и «Продукты» ────────────────────────────────────────────────
+
+async def employee_reply(messages: list, product: str) -> str:
+    """Реплика эталонного сотрудника. Клиента играет пользователь."""
+    from prompts.reverse_prompts import build_employee_prompt
+    turns = [
+        {"role": "user" if m["role"] == "client" else "assistant", "content": m["content"]}
+        for m in messages[-21:]
+    ]
+    while turns[0]["role"] != "user":
+        turns.pop(0)
+    response = await _get_client().messages.create(
+        model="claude-sonnet-4-6",
+        max_tokens=500,
+        system=build_employee_prompt(product),
+        messages=turns,
+    )
+    return _strip_markdown(response.content[0].text.strip()).strip("«»\"")
+
+
+async def explain_employee_reply(messages: list, product: str) -> str:
+    from prompts.reverse_prompts import build_why_prompt
+    response = await _get_client().messages.create(
+        model="claude-sonnet-4-6",
+        max_tokens=1000,
+        messages=[{"role": "user", "content": build_why_prompt(messages, product)}],
+    )
+    return _strip_markdown(response.content[0].text.strip())
+
+
+async def reverse_summary(messages: list, product: str) -> str:
+    from prompts.reverse_prompts import build_reverse_summary_prompt
+    response = await _get_client().messages.create(
+        model="claude-sonnet-4-6",
+        max_tokens=2000,
+        messages=[{"role": "user", "content": build_reverse_summary_prompt(messages, product)}],
+    )
+    return _strip_markdown(response.content[0].text.strip())
+
+
+async def product_answer(history: list, product: str) -> str:
+    """Ответ наставника на вопрос по продукту."""
+    from prompts.reverse_prompts import build_product_qa_prompt
+    turns = history[-9:]
+    while turns[0]["role"] != "user":
+        turns = turns[1:]
+    response = await _get_client().messages.create(
+        model="claude-sonnet-4-6",
+        max_tokens=1200,
+        system=build_product_qa_prompt(product),
+        messages=turns,
+    )
+    return _strip_markdown(response.content[0].text.strip())

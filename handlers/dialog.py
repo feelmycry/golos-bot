@@ -6,6 +6,7 @@ from aiogram.types import Message, CallbackQuery
 from aiogram.fsm.context import FSMContext
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
+from handlers.common import reset_state
 from states.training import Training
 from services.whisper import transcribe_voice
 from services.claude import continue_dialog, get_feedback, get_hint, get_mid_feedback, get_session_summary
@@ -281,7 +282,7 @@ async def handle_end(callback: CallbackQuery, state: FSMContext):
             parse_mode="HTML",
             reply_markup=_after_end_kb(),
         )
-        await state.clear()
+        await reset_state(state)
     except Exception as e:
         await summary_msg.edit_text(f"❌ Ошибка при формировании итогов: {e}")
 

@@ -1,6 +1,6 @@
 from datetime import date, timedelta
 import aiosqlite
-from config import DB_PATH
+from config import ADMIN_IDS, DB_PATH
 
 PLANS = {
     "half_year": {"days": 180, "price": 1390, "label": "6 месяцев"},
@@ -24,6 +24,25 @@ async def is_subscribed(user_id: int) -> bool:
         if not row:
             return False
         return date.fromisoformat(row["paid_until"]) >= date.today()
+
+
+FREE_MESSAGES = 2
+
+
+async def can_train(user_id: int) -> bool:
+    """Доступ к тренажёру: админ, подписчик или есть бесплатные сообщения."""
+    from services.db import get_free_messages_used
+    if user_id in ADMIN_IDS or await is_subscribed(user_id):
+        return True
+    return await get_free_messages_used(user_id) < FREE_MESSAGES
+
+
+async def use_free_message(user_id: int) -> bool:
+    """Списать бесплатное сообщение. True — пробный период закончился."""
+    from services.db import increment_free_messages
+    if user_id in ADMIN_IDS or await is_subscribed(user_id):
+        return False
+    return await increment_free_messages(user_id) >= FREE_MESSAGES
 
 
 async def get_subscription_info(user_id: int) -> dict | None:

@@ -387,8 +387,6 @@ async def process_successful_payment(message: Message):
     plan = "_".join(parts[1:-1])
 
     from handlers.start import _main_kb
-    from services.miniapp_auth import create_token
-    token = create_token(message.from_user.id)
 
     if is_discounted:
         await use_any_discount(message.from_user.id, f"{base_kind}_{plan}")
@@ -415,7 +413,7 @@ async def process_successful_payment(message: Message):
             f"Активен до: <b>{paid_until.strftime('%d.%m.%Y')}</b>\n\n"
             f"Приятного обучения! 🚀",
             parse_mode="HTML",
-            reply_markup=_main_kb(message.from_user.id, token),
+            reply_markup=_main_kb(message.from_user.id),
         )
     else:
         paid_until = await grant_subscription(message.from_user.id, plan, payment_id)
@@ -427,5 +425,5 @@ async def process_successful_payment(message: Message):
             f"Доступ активен до: <b>{paid_until.strftime('%d.%m.%Y')}</b>\n\n"
             f"Тренируйтесь без ограничений! 💪",
             parse_mode="HTML",
-            reply_markup=_main_kb(message.from_user.id, token),
+            reply_markup=_main_kb(message.from_user.id),
         )

@@ -3,6 +3,7 @@ import os
 from fastapi import HTTPException, Request
 from config import TELEGRAM_TOKEN, ADMIN_IDS
 from api.auth import validate_init_data
+from services.db import is_user_blocked
 
 log = logging.getLogger(__name__)
 DEV_USER_ID = int(os.getenv("DEV_USER_ID", "0"))
@@ -11,7 +12,13 @@ DEV_USER_ID = int(os.getenv("DEV_USER_ID", "0"))
 async def get_current_user(request: Request) -> int:
     if DEV_USER_ID:
         return DEV_USER_ID
+    user_id = _authenticate(request)
+    if user_id not in ADMIN_IDS and await is_user_blocked(user_id):
+        raise HTTPException(status_code=403, detail="Доступ заблокирован")
+    return user_id
 
+
+def _authenticate(request: Request) -> int:
     # HMAC token from ?t= query param (Telegram Desktop fallback)
     token = request.query_params.get("t", "")
     if token:
@@ -29,10 +36,4 @@ async def get_current_user(request: Request) -> int:
         except (ValueError, KeyError) as e:
             log.warning("initData validation failed: %s", e)
 
-    # Fallback: trust X-Telegram-User-Id only for known admin IDs
-    fallback_id = int(request.headers.get("X-Telegram-User-Id", "0") or "0")
-    if fallback_id and fallback_id in ADMIN_IDS:
-        log.info("Auth via fallback user ID %d (admin)", fallback_id)
-        return fallback_id
-
-    raise HTTPException(status_code=401, detail="Unauthorized")
+    raise HTTPException(status_code=401, detail="Сессия истекла. Закройте игру и откройте её заново из бота.")

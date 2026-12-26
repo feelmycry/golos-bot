@@ -10,6 +10,7 @@ from services.client_gen import generate_client
 from services.claude import get_opening_message
 from services.db import upsert_user, create_session, update_messages, get_user_stats, get_free_messages_used
 from services.photos import fetch_photos
+from services.product_catalog import bank_products
 from services.subscription import is_subscribed
 from config import ADMIN_IDS
 from prompts.templates import build_prior_stages_context, STAGE_NAMES, PRODUCT_INFO, OBJECTIONS
@@ -86,42 +87,8 @@ def _stage_kb():
 
 def _product_kb(bank: str | None = None, segment: str | None = None, back_cb: str = "setup:back:mode"):
     b = InlineKeyboardBuilder()
-    if bank == "vtb" and segment == "premium":
-        b.button(text="📦 Пакет услуг Привилегия", callback_data="product:vtbpp_pkg")
-        b.button(text="📈 ОПИФ и ДУ (РДУ)", callback_data="product:vtbpp_opifdu")
-        b.button(text="🛡 ИСЖ Согаз", callback_data="product:vtbpp_isj_sg")
-        b.button(text="🛡 ИСЖ Росгосстрах", callback_data="product:vtbpp_isj_rg")
-        b.button(text="🏦 ПДС", callback_data="product:vtbpp_pds")
-        b.button(text="📊 СОВ", callback_data="product:vtbpp_sov")
-        b.button(text="💧 Фонд ликвидности", callback_data="product:vtbpp_liq")
-        b.button(text="🥇 Монеты и слитки", callback_data="product:vtbpp_metals")
-    elif bank == "vtb" and segment == "mass":
-        b.button(text="📈 Продукты УК", callback_data="product:vtbpm_uk")
-        b.button(text="🛡 ИСЖ", callback_data="product:vtbpm_isj")
-        b.button(text="🛡 НСЖ", callback_data="product:vtbpm_nsj")
-        b.button(text="🏦 ПДС", callback_data="product:vtbpm_pds")
-        b.button(text="📦 Коробочное страхование", callback_data="product:vtbpm_box")
-        b.button(text="🚗 Автокредиты", callback_data="product:vtbpm_auto")
-        b.button(text="💰 Вклады", callback_data="product:vtbpm_dep")
-        b.button(text="💳 Дебетовые карты", callback_data="product:vtbpm_dbt")
-    elif bank == "gpb" and segment == "premium":
-        b.button(text="📦 Пакет услуг (Привлечение)", callback_data="product:gpbp_pkg_att")
-        b.button(text="📦 Пакет услуг (Удержание)", callback_data="product:gpbp_pkg_ret")
-        b.button(text="🛡 ИСЖ", callback_data="product:gpbp_isj")
-        b.button(text="🛡 НСЖ", callback_data="product:gpbp_nsj")
-        b.button(text="💼 ДУ", callback_data="product:gpbp_du")
-        b.button(text="🏦 ПДС", callback_data="product:gpbp_pds")
-        b.button(text="📄 Дисконтная облигация", callback_data="product:gpbp_dbond")
-        b.button(text="🏢 ЗПИФ", callback_data="product:gpbp_zpif")
-        b.button(text="💧 Денежный рынок", callback_data="product:gpbp_mmkt")
-        b.button(text="💳 Зарубежные карты", callback_data="product:gpbp_fcard")
-    else:
-        b.button(text="🏦 ПДС", callback_data="product:pds")
-        b.button(text="🛡 НСЖ", callback_data="product:nsj")
-        b.button(text="📈 ОПИФ", callback_data="product:opif")
-        b.button(text="🥇 ОМС (металлические счета)", callback_data="product:oms")
-        b.button(text="⚡ Стратегия (автоследование)", callback_data="product:strategy")
-        b.button(text="💼 Портфель (диверсификация)", callback_data="product:portfolio")
+    for pid, label in bank_products(bank, segment):
+        b.button(text=label, callback_data=f"product:{pid}")
     b.button(text="◀️ Назад", callback_data=back_cb)
     b.button(text="🏠 Меню", callback_data="back_to_menu")
     b.adjust(1)

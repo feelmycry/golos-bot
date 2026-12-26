@@ -6,10 +6,6 @@ function getInitData() {
   try { return window.Telegram?.WebApp?.initData || ""; } catch { return ""; }
 }
 
-function getUserIdFallback() {
-  try { return String(window.Telegram?.WebApp?.initDataUnsafe?.user?.id || ""); } catch { return ""; }
-}
-
 const _token = (() => {
   try { return new URLSearchParams(window.location.search).get('t') || ""; } catch { return ""; }
 })();
@@ -21,7 +17,6 @@ export async function apiFetch(path, opts = {}) {
     headers: {
       "Content-Type": "application/json",
       "X-Telegram-Init-Data": getInitData(),
-      "X-Telegram-User-Id": getUserIdFallback(),
       "ngrok-skip-browser-warning": "true",
       ...(opts.headers || {}),
     },
@@ -51,6 +46,3 @@ export function useApi(path, deps = []) {
 
   return { ...state, refetch };
 }
-
-export const DEBUG_TOKEN = _token;
-export const DEBUG_BASE = BASE;

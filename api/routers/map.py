@@ -129,6 +129,26 @@ async def get_map(request: Request, user_id: int = Depends(get_current_user)):
     return result
 
 
+# Статичные пути — до /api/map/{loc_id}, иначе он их перехватит
+@router.get("/api/map/energy")
+async def get_quest_energy(request: Request, user_id: int = Depends(get_current_user)):
+    return await game_get_energy(user_id)
+
+
+@router.get("/api/map/income")
+async def get_income_summary(request: Request, user_id: int = Depends(get_current_user)):
+    loc_progress = await game_get_location_progress(user_id)
+    all_locs = {**LOCATIONS, **WORLD_LOCATIONS}
+    total = 0
+    min_cap = None
+    for loc_id, loc in all_locs.items():
+        total += _collect_amount(loc, loc_progress, loc_id)
+        cap = _cap_seconds(loc_progress, loc_id)
+        if cap is not None and cap > 0:
+            min_cap = cap if min_cap is None else min(min_cap, cap)
+    return {"total_collectible": total, "min_cap_seconds": min_cap}
+
+
 @router.get("/api/map/{loc_id}")
 async def get_location(loc_id: str, request: Request, user_id: int = Depends(get_current_user)):
     all_locs = {**LOCATIONS, **WORLD_LOCATIONS}
@@ -293,22 +313,3 @@ async def collect_income(loc_id: str, request: Request, user_id: int = Depends(g
             await game_update_daily_task(user_id, today_str, tid, amount, task["target"])
 
     return {"collected": amount, "message": ""}
-
-
-@router.get("/api/map/energy")
-async def get_quest_energy(request: Request, user_id: int = Depends(get_current_user)):
-    return await game_get_energy(user_id)
-
-
-@router.get("/api/map/income")
-async def get_income_summary(request: Request, user_id: int = Depends(get_current_user)):
-    loc_progress = await game_get_location_progress(user_id)
-    all_locs = {**LOCATIONS, **WORLD_LOCATIONS}
-    total = 0
-    min_cap = None
-    for loc_id, loc in all_locs.items():
-        total += _collect_amount(loc, loc_progress, loc_id)
-        cap = _cap_seconds(loc_progress, loc_id)
-        if cap is not None and cap > 0:
-            min_cap = cap if min_cap is None else min(min_cap, cap)
-    return {"total_collectible": total, "min_cap_seconds": min_cap}

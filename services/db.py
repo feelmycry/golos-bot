@@ -66,6 +66,24 @@ async def init_db() -> None:
                 PRIMARY KEY (user_id, lesson_id)
             )
         """)
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS product_progress (
+                user_id    INTEGER NOT NULL,
+                product    TEXT    NOT NULL,
+                score      INTEGER DEFAULT 0,
+                passed     INTEGER DEFAULT 0,
+                updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (user_id, product)
+            )
+        """)
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS product_questions (
+                user_id INTEGER NOT NULL,
+                day     TEXT    NOT NULL,
+                cnt     INTEGER DEFAULT 0,
+                PRIMARY KEY (user_id, day)
+            )
+        """)
         # ── Game tables ───────────────────────────────────────────────────────
         await db.execute("""
             CREATE TABLE IF NOT EXISTS game_players (
@@ -405,7 +423,7 @@ async def create_session(
     mode: str,
     stage: str,
     product: str | None,
-    cohort: str,
+    cohort: str | None,
     client_profile: dict,
 ) -> int:
     async with aiosqlite.connect(DB_PATH) as db:
@@ -604,7 +622,7 @@ async def get_user_stats(user_id: int) -> dict:
         cur = await db.execute(
             """SELECT COUNT(*) AS total, SUM(is_complete) AS completed,
                       ROUND(AVG(CASE WHEN is_complete=1 AND score IS NOT NULL THEN score END), 1) AS avg_score
-               FROM sessions WHERE user_id = ?""",
+               FROM sessions WHERE user_id = ? AND COALESCE(mode, '') != 'reverse'""",
             (user_id,),
         )
         totals = dict(await cur.fetchone())
@@ -612,7 +630,7 @@ async def get_user_stats(user_id: int) -> dict:
         cur = await db.execute(
             """SELECT product, COUNT(*) AS total, SUM(is_complete) AS completed,
                       ROUND(AVG(CASE WHEN is_complete=1 AND score IS NOT NULL THEN score END), 1) AS avg_score
-               FROM sessions WHERE user_id = ? AND product IS NOT NULL
+               FROM sessions WHERE user_id = ? AND COALESCE(mode, '') != 'reverse' AND product IS NOT NULL
                GROUP BY product ORDER BY total DESC""",
             (user_id,),
         )
@@ -620,7 +638,7 @@ async def get_user_stats(user_id: int) -> dict:
 
         cur = await db.execute(
             """SELECT stage, COUNT(*) AS total, SUM(is_complete) AS completed
-               FROM sessions WHERE user_id = ?
+               FROM sessions WHERE user_id = ? AND COALESCE(mode, '') != 'reverse'
                GROUP BY stage ORDER BY total DESC""",
             (user_id,),
         )
@@ -629,7 +647,7 @@ async def get_user_stats(user_id: int) -> dict:
         cur = await db.execute(
             """SELECT id, stage, product, mode, score, completed_at,
                       SUBSTR(final_feedback, 1, 120) AS feedback_preview
-               FROM sessions WHERE user_id = ? AND is_complete = 1
+               FROM sessions WHERE user_id = ? AND COALESCE(mode, '') != 'reverse' AND is_complete = 1
                ORDER BY completed_at DESC LIMIT 10""",
             (user_id,),
         )
@@ -2319,3 +2337,47 @@ async def get_teacher_files(user_id: int | None = None, limit: int = 30) -> list
                 (limit,)
             )).fetchall()
         return [dict(r) for r in rows]
+
+
+# ── Раздел «Продукты» ─────────────────────────────────────────────────────────
+
+async def save_product_quiz(user_id: int, product: str, score: int, passed: bool) -> None:
+    """Хранит лучший результат: пройденный тест не сбрасывается неудачной попыткой."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            """INSERT INTO product_progress (user_id, product, score, passed) VALUES (?, ?, ?, ?)
+               ON CONFLICT(user_id, product) DO UPDATE SET
+                   score = MAX(score, excluded.score),
+                   passed = MAX(passed, excluded.passed),
+                   updated_at = CURRENT_TIMESTAMP""",
+            (user_id, product, score, int(passed)),
+        )
+        await db.commit()
+
+
+async def get_passed_products(user_id: int) -> set[str]:
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute(
+            "SELECT product FROM product_progress WHERE user_id = ? AND passed = 1", (user_id,)
+        )
+        return {r[0] for r in await cur.fetchall()}
+
+
+async def count_product_questions(user_id: int) -> int:
+    """Сколько вопросов по продуктам задано сегодня (по Москве)."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute(
+            "SELECT cnt FROM product_questions WHERE user_id = ? AND day = date('now', '+3 hours')", (user_id,)
+        )
+        row = await cur.fetchone()
+        return row[0] if row else 0
+
+
+async def add_product_question(user_id: int) -> None:
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            """INSERT INTO product_questions (user_id, day, cnt) VALUES (?, date('now', '+3 hours'), 1)
+               ON CONFLICT(user_id, day) DO UPDATE SET cnt = cnt + 1""",
+            (user_id,),
+        )
+        await db.commit()

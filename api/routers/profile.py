@@ -9,6 +9,8 @@ from services.db import (
     game_get_player_rank,
     game_get_weekly_rank,
     game_get_my_guild,
+    game_update_streak,
+    get_user_first_name,
 )
 
 router = APIRouter()
@@ -22,6 +24,7 @@ def _week_start() -> str:
 @router.get("/api/me")
 async def get_me(request: Request, user_id: int = Depends(get_current_user)):
     player = await game_get_or_create_player(user_id)
+    player["streak_days"] = await game_update_streak(user_id)  # вход в игру продлевает серию
     level, xp_in, xp_needed = parse_level(player["xp"])
     streak = player.get("streak_days", 0) or 0
     rank = await game_get_player_rank(user_id)
@@ -30,7 +33,7 @@ async def get_me(request: Request, user_id: int = Depends(get_current_user)):
 
     return {
         "user_id": user_id,
-        "first_name": player.get("first_name", ""),
+        "first_name": await get_user_first_name(user_id),
         "level": level,
         "xp": player["xp"],
         "xp_in_level": xp_in,

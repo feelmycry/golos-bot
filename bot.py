@@ -7,7 +7,7 @@ from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.types import BotCommand, MenuButtonCommands
 
 from config import TELEGRAM_TOKEN, REDIS_URL, ADMIN_IDS
-from handlers import start, setup, dialog, news_analysis, briefing, admin, stocks, learning, game, payment, support, teacher, literature
+from handlers import start, setup, dialog, news_analysis, briefing, admin, stocks, learning, game_app, payment, support, teacher, literature, reverse, products
 from handlers.game import streak_reminder_task
 from middlewares.block import BlockMiddleware
 from middlewares.subscription import SubscriptionMiddleware
@@ -49,13 +49,15 @@ async def main():
     dp.include_router(start.router)
     dp.include_router(setup.router)
     dp.include_router(dialog.router)
+    dp.include_router(reverse.router)
+    dp.include_router(products.router)
     dp.include_router(news_analysis.router)
     dp.include_router(briefing.router)
     dp.include_router(stocks.router)
     dp.include_router(learning.router)
     dp.include_router(teacher.router)
     dp.include_router(literature.router)
-    dp.include_router(game.router)
+    dp.include_router(game_app.router)  # игра — в мини-аппе; текстовый game.router отключён
 
     asyncio.create_task(streak_reminder_task(bot))
 

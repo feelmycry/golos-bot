@@ -69,6 +69,7 @@ _STAGE_LABELS = {
     "objections": "Возражения",
     "closing": "Закрытие сделки",
     "full": "Полная встреча",
+    "reverse": "Я — клиент",
 }
 _COHORT_LABELS = {
     "young": "Молодой (&lt;35)",
@@ -599,6 +600,10 @@ async def admin_revoke_prod(callback: CallbackQuery):
 
 _ACTION_LABELS = {
     "start_training": "🎯 Тренировка",
+    "rev:menu": "🔄 Я — клиент",
+    "rev:why": "🧠 Почему так ответил",
+    "rev:end": "🏁 Завершить «Я — клиент»",
+    "prod:menu": "📦 Продукты",
     "news:menu": "📰 Анализ новостей",
     "briefing:open": "🌅 Рыночный брифинг",
     "stock:start": "📈 Анализ акций",

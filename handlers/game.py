@@ -4182,6 +4182,7 @@ async def game_guild_leaderboard(callback: CallbackQuery):
 
 async def streak_reminder_task(bot) -> None:
     import asyncio
+    from handlers.game_app import game_kb
     while True:
         await asyncio.sleep(3600)
         try:
@@ -4194,8 +4195,9 @@ async def streak_reminder_task(bot) -> None:
                     await bot.send_message(
                         u["user_id"],
                         f"🔥 <b>Твоя серия {u['streak_days']} дней сгорит примерно через {hours_left} ч!</b>\n\n"
-                        f"Зайди в игру — пройди хотя бы один квест чтобы сохранить серию.",
+                        f"Зайди в игру, чтобы сохранить серию.",
                         parse_mode="HTML",
+                        reply_markup=game_kb(u["user_id"]),
                     )
                     await game_mark_streak_reminded(u["user_id"])
                 except Exception:
