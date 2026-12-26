@@ -6,7 +6,8 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 # Install Chromium browser for Playwright (enables news parsing from alfabank.ru)
-RUN playwright install chromium --with-deps
+# libatomic1 нужна встроенному в Playwright Node.js
+RUN apt-get update && apt-get install -y --no-install-recommends libatomic1 && playwright install chromium --with-deps
 
 COPY . .
 
