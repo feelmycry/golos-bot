@@ -1,0 +1,18 @@
+# Не нужно на сервере: локальные утилиты, логи, документы, фронтенд (он на Vercel)
+cloudflared.exe
+*.log
+bot_err.txt
+bot_log.txt
+*.docx
+*.pdf
+Архитектура.txt
+Доступы и оплата.md
+ARCHITECTURE.md
+.claude/
+.superpowers/
+miniapp/
+tests/
+logs/
+.env
+*.db
+__pycache__/
