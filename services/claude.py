@@ -1,3 +1,4 @@
+import logging
 import re
 import base64
 
@@ -13,6 +14,8 @@ from prompts.templates import (
 )
 
 _client: AsyncAnthropic | None = None
+
+log = logging.getLogger(__name__)
 
 
 def _strip_markdown(text: str) -> str:
@@ -503,9 +506,17 @@ async def employee_reply(messages: list, product: str) -> str:
         max_tokens=3500,
         # Короткое обдумывание: без него модель ошибается в расчётах и сбивается на канцелярит
         thinking={"type": "enabled", "budget_tokens": 2048},
-        system=build_employee_prompt(product),
+        # Инструкция одинакова для всех реплик по продукту: из кэша (5 минут) она примерно в 10 раз дешевле
+        system=[{
+            "type": "text",
+            "text": build_employee_prompt(product),
+            "cache_control": {"type": "ephemeral"},
+        }],
         messages=turns,
     )
+    usage = response.usage
+    log.info("employee_reply tokens: in=%s cache_write=%s cache_read=%s out=%s", usage.input_tokens,
+             usage.cache_creation_input_tokens, usage.cache_read_input_tokens, usage.output_tokens)
     text = "".join(block.text for block in response.content if block.type == "text").strip()
     if not text:
         raise RuntimeError(f"empty employee reply, stop_reason={response.stop_reason}")
