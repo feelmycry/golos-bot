@@ -490,18 +490,19 @@ async def teacher_chat_with_pdf(history: list, pdf_bytes: bytes, filename: str, 
 
 async def employee_reply(messages: list, product: str) -> str:
     """Реплика эталонного сотрудника. Клиента играет пользователь."""
-    from prompts.reverse_prompts import build_employee_prompt
+    from prompts.reverse_prompts import EMPLOYEE_TURN_REMINDER, build_employee_prompt
     turns = [
         {"role": "user" if m["role"] == "client" else "assistant", "content": m["content"]}
         for m in messages[-21:]
     ]
     while turns[0]["role"] != "user":
         turns.pop(0)
+    turns[-1]["content"] += f"\n\n{EMPLOYEE_TURN_REMINDER}"
     response = await _get_client().messages.create(
         model="claude-sonnet-4-6",
-        max_tokens=2500,
+        max_tokens=3500,
         # Короткое обдумывание: без него модель ошибается в расчётах и сбивается на канцелярит
-        thinking={"type": "enabled", "budget_tokens": 1024},
+        thinking={"type": "enabled", "budget_tokens": 2048},
         system=build_employee_prompt(product),
         messages=turns,
     )

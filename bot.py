@@ -10,6 +10,7 @@ from config import TELEGRAM_TOKEN, REDIS_URL, ADMIN_IDS
 from handlers import start, setup, dialog, news_analysis, briefing, admin, stocks, learning, game_app, payment, support, teacher, literature, reverse, products
 from handlers.game import streak_reminder_task
 from middlewares.block import BlockMiddleware
+from middlewares.retry import ConnectRetryMiddleware
 from middlewares.subscription import SubscriptionMiddleware
 from middlewares.activity_log import ActivityLogMiddleware
 from services.db import init_db
@@ -35,6 +36,7 @@ async def main():
     await init_db()
 
     bot = Bot(token=TELEGRAM_TOKEN)
+    bot.session.middleware(ConnectRetryMiddleware())
     dp = Dispatcher(storage=_build_storage())
     dp.message.middleware(BlockMiddleware())
     dp.callback_query.middleware(BlockMiddleware())

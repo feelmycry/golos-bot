@@ -434,7 +434,13 @@ async def back_to_menu(callback: CallbackQuery, state: FSMContext):
 
 @router.callback_query(F.data == "check_sub")
 async def check_subscription(callback: CallbackQuery, state: FSMContext):
-    await state.clear()
+    if await state.get_state():
+        # Человек был посреди диалога: ничего не сбрасываем
+        await callback.message.edit_text(
+            "✅ Подписка подтверждена. Диалог сохранён — повторите последнее сообщение, и продолжим."
+        )
+        await callback.answer()
+        return
     name = callback.from_user.first_name or "Коллега"
     await callback.message.edit_text(
         f"✅ Подписка подтверждена! Добро пожаловать, {name}!\n\n"
