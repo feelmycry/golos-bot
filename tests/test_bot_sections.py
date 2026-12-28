@@ -207,17 +207,24 @@ async def test_product_questions_daily_limit(dispatcher, ai):
 
 # ── Меню и игра ──
 
-def test_hidden_sections_visible_only_to_admin():
-    def inline(uid):
-        return {b.callback_data for row in start._main_kb(uid).inline_keyboard for b in row}
+def test_menu_is_short_and_rest_is_under_one_button():
+    def cbs(kb):
+        return {b.callback_data for row in kb.inline_keyboard for b in row}
+    reply = {b.text for row in start._reply_kb().keyboard for b in row}
+    assert reply <= start._REPLY_TEXTS and len(reply) == 5
+    moved = {"prod:menu", "learning:menu", "teacher:start", "lit:menu", "support:menu", "pay:menu"}
+    assert "more:menu" in cbs(start._main_kb(600))
+    assert not moved & cbs(start._main_kb(600))
+    assert moved <= cbs(start._more_kb(600))
+    assert not {"kb:menu", "kids:menu"} & cbs(start._more_kb(600))
+    assert {"kb:menu", "kids:menu"} <= cbs(start._more_kb(ADMIN))
 
-    def reply(uid):
-        return {b.text for row in start._reply_kb(uid).keyboard for b in row}
-    assert not {"kb:menu", "kids:menu"} & inline(600)
-    assert {"kb:menu", "kids:menu"} <= inline(ADMIN)
-    assert not start._HIDDEN_TEXTS & reply(600)
-    assert start._HIDDEN_TEXTS <= reply(ADMIN)
-    assert reply(ADMIN) == start._REPLY_TEXTS  # каждая кнопка обрабатывается
+
+@pytest.mark.asyncio
+async def test_more_menu_opens_from_both_keyboards(dispatcher):
+    u = Chatter(dispatcher, 507)
+    for sent in (await u.say(start.MORE_TEXT), await u.press("more:menu")):
+        assert {"prod:menu", "pay:menu"} <= {b.callback_data for b in buttons(sent)}
 
 
 @pytest.mark.asyncio

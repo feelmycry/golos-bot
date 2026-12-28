@@ -499,11 +499,16 @@ async def employee_reply(messages: list, product: str) -> str:
         turns.pop(0)
     response = await _get_client().messages.create(
         model="claude-sonnet-4-6",
-        max_tokens=500,
+        max_tokens=2500,
+        # Короткое обдумывание: без него модель ошибается в расчётах и сбивается на канцелярит
+        thinking={"type": "enabled", "budget_tokens": 1024},
         system=build_employee_prompt(product),
         messages=turns,
     )
-    return _strip_markdown(response.content[0].text.strip()).strip("«»\"")
+    text = "".join(block.text for block in response.content if block.type == "text").strip()
+    if not text:
+        raise RuntimeError(f"empty employee reply, stop_reason={response.stop_reason}")
+    return _strip_markdown(text).strip("«»\"")
 
 
 async def explain_employee_reply(messages: list, product: str) -> str:

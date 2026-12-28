@@ -27,6 +27,11 @@ def updated() -> str:
     return _data()["updated"]
 
 
+def rates(product_id: str) -> str:
+    """Примерные ставки банка по вкладам — ориентир для разговора."""
+    return _data()["rates"][get_product(product_id)["bank"]]
+
+
 def get_product(product_id: str) -> dict | None:
     return _data()["products"].get(product_id)
 

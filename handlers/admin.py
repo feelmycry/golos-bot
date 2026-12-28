@@ -601,6 +601,7 @@ async def admin_revoke_prod(callback: CallbackQuery):
 _ACTION_LABELS = {
     "start_training": "🎯 Тренировка",
     "rev:menu": "🔄 Я — клиент",
+    "more:menu": "📂 Ещё разделы",
     "rev:why": "🧠 Почему так ответил",
     "rev:end": "🏁 Завершить «Я — клиент»",
     "prod:menu": "📦 Продукты",

@@ -5,7 +5,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
 from config import ADMIN_IDS
-from handlers.common import reset_state
+from handlers.common import edit_or_answer, reset_state
 from handlers.game_app import game_button, send_game_entry
 from services.db import upsert_user, get_user_stats, get_user_session_detail
 from services.subscription import create_referral, is_subscribed
@@ -40,38 +40,36 @@ def _bank_kb():
     return b.as_markup()
 
 
+MORE_TEXT = "📂 Ещё разделы"
+
 _REPLY_TEXTS = {
     "🎯 Тренировка",
     "🔄 Я — клиент",
-    "📦 Продукты",
     "📰 Анализ новостей",
     "📈 Анализ акций",
+    MORE_TEXT,
+    # Кнопок ниже на клавиатуре больше нет, но у части пользователей ещё открыта старая
+    "📦 Продукты",
     "📚 Обучение",
     "👨‍🏫 Учитель",
     "🎮 Игра",
-    "🗂 База знаний",
     "📖 Литература",
-    "👶 Для детей",
     "💳 Оплатить",
     "🆘 Поддержка",
+    "🗂 База знаний",
+    "👶 Для детей",
 }
-
 
 _HIDDEN_TEXTS = {"🗂 База знаний", "👶 Для детей"}
 
 
-def _reply_kb(user_id: int = 0) -> ReplyKeyboardMarkup:
-    # «База знаний» и «Для детей» скрыты из общего доступа: разделы ещё не готовы
-    hidden = [[KeyboardButton(text="🗂 База знаний"), KeyboardButton(text="👶 Для детей")]]
+def _reply_kb() -> ReplyKeyboardMarkup:
     return ReplyKeyboardMarkup(
         keyboard=[
-            [KeyboardButton(text="🎯 Тренировка"),   KeyboardButton(text="🔄 Я — клиент")],
-            [KeyboardButton(text="📦 Продукты"),     KeyboardButton(text="📚 Обучение")],
+            [KeyboardButton(text="🎯 Тренировка"),      KeyboardButton(text="🔄 Я — клиент")],
             [KeyboardButton(text="📰 Анализ новостей"), KeyboardButton(text="📈 Анализ акций")],
-            [KeyboardButton(text="👨‍🏫 Учитель"),      KeyboardButton(text="🎮 Игра")],
-            [KeyboardButton(text="📖 Литература"),   KeyboardButton(text="💳 Оплатить")],
-            [KeyboardButton(text="🆘 Поддержка")],
-        ] + (hidden if user_id in ADMIN_IDS else []),
+            [KeyboardButton(text=MORE_TEXT)],
+        ],
         resize_keyboard=True,
         input_field_placeholder="Выберите раздел или задайте вопрос...",
     )
@@ -91,23 +89,43 @@ _BANK_NAMES = {"sber": "Сбер", "alpha": "Альфа", "vtb": "ВТБ", "gpb"
 
 def _main_kb(user_id: int):
     b = InlineKeyboardBuilder()
-    b.button(text="❓ Как пользоваться ботом", callback_data="help:guide")
     b.button(text="🎯 Тренировка", callback_data="start_training")
     b.button(text="🔄 Я — клиент (бот играет сотрудника)", callback_data="rev:menu")
-    b.button(text="📦 Продукты", callback_data="prod:menu")
     b.button(text="📰 Анализ новостей", callback_data="news:menu")
     b.button(text="📈 Анализ акций", callback_data="stock:start")
+    b.button(text=MORE_TEXT, callback_data="more:menu")
+    b.button(text="❓ Как пользоваться ботом", callback_data="help:guide")
+    b.adjust(1)
+    return b.as_markup()
+
+
+_MORE_CAPTION = "📂 <b>Ещё разделы</b>\n\nВыберите, что открыть:"
+
+
+def _more_kb(user_id: int):
+    b = InlineKeyboardBuilder()
+    b.button(text="📦 Продукты", callback_data="prod:menu")
     b.button(text="📚 Обучение", callback_data="learning:menu")
     b.button(text="👨‍🏫 Учитель", callback_data="teacher:start")
     b.add(game_button(user_id))
-    b.button(text="💳 Оплатить бота", callback_data="pay:menu")
+    b.button(text="📖 Литература", callback_data="lit:menu")
     b.button(text="🆘 Поддержка", callback_data="support:menu")
-    b.button(text="📚 Литература", callback_data="lit:menu")
+    b.button(text="💳 Оплатить бота", callback_data="pay:menu")
+    rows = [2, 2, 2, 1]
     if user_id in ADMIN_IDS:
+        # «База знаний» и «Для детей» скрыты из общего доступа: разделы ещё не готовы
         b.button(text="🗂 База знаний", callback_data="kb:menu")
-        b.button(text="👶 Инвестиции для детей", callback_data="kids:menu")
-    b.adjust(1)
+        b.button(text="👶 Для детей", callback_data="kids:menu")
+        rows.append(2)
+    b.button(text="◀️ Главное меню", callback_data="back_to_menu")
+    b.adjust(*rows, 1)
     return b.as_markup()
+
+
+@router.callback_query(F.data == "more:menu")
+async def more_menu(callback: CallbackQuery):
+    await callback.answer()
+    await edit_or_answer(callback.message, _MORE_CAPTION, _more_kb(callback.from_user.id))
 
 
 @router.message(CommandStart())
@@ -181,7 +199,7 @@ async def cmd_menu(message: Message, state: FSMContext):
         await message.answer(
             f"≡ <b>Меню</b> · {bank_name} · {segment_name} сегмент",
             parse_mode="HTML",
-            reply_markup=_reply_kb(message.from_user.id),
+            reply_markup=_reply_kb(),
         )
     else:
         await message.answer("🏦 Сначала выберите банк:", reply_markup=_bank_kb())
@@ -193,7 +211,11 @@ async def handle_reply_menu(message: Message, state: FSMContext):
     prev = await state.get_data()
     bank, segment = prev.get("bank"), prev.get("segment")
 
-    if "Тренировка" in t:
+    if t == MORE_TEXT:
+        await reset_state(state)
+        await message.answer(_MORE_CAPTION, parse_mode="HTML", reply_markup=_more_kb(message.from_user.id))
+
+    elif "Тренировка" in t:
         from handlers.setup import _scenario_kb
         from states.training import Training
         user_id = message.from_user.id
@@ -390,7 +412,7 @@ async def segment_select(callback: CallbackQuery, state: FSMContext):
     )
     await callback.message.answer(
         "Разделы также доступны через кнопки меню 👇",
-        reply_markup=_reply_kb(callback.from_user.id),
+        reply_markup=_reply_kb(),
     )
 
 
@@ -431,6 +453,8 @@ async def show_help_guide(callback: CallbackQuery):
     await callback.answer()
     text = (
         "❓ <b>Как пользоваться ботом</b>\n\n"
+        "Продукты, обучение, учитель, игра, литература, поддержка и оплата — "
+        "под кнопкой <b>📂 Ещё разделы</b>.\n\n"
 
         "🎯 <b>Тренировка</b>\n"
         "Симулятор диалога с клиентом. Выберите тип операции, режим, продукт и уровень сложности — "
